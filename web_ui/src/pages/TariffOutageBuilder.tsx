@@ -11,6 +11,8 @@ interface TariffOutageBuilderProps {
 
 type BrushTier = "peak" | "std" | "offpeak";
 
+const CUSTOM_TARIFF_KEY = "mg_optsim_custom_tariffs_v1";
+
 export const TariffOutageBuilder: React.FC<TariffOutageBuilderProps> = ({ config, onChange }) => {
   const [brush, setBrush] = useState<BrushTier>("peak");
   const [dayType, setDayType] = useState<"weekday" | "weekend">("weekday");
@@ -18,7 +20,32 @@ export const TariffOutageBuilder: React.FC<TariffOutageBuilderProps> = ({ config
   const [painting, setPainting] = useState(false);
   const [uploadStats, setUploadStats] = useState<Record<string, string>>({});
   const [tariffLib, setTariffLib] = useState<LibraryTariffItem[]>([]);
+  const [customTariffs, setCustomTariffs] = useState<LibraryTariffItem[]>(() => {
+    try {
+      const raw = localStorage.getItem(CUSTOM_TARIFF_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
   const [activeTariffId, setActiveTariffId] = useState<string>("");
+  const [showCustomForm, setShowCustomForm] = useState(false);
+  const [cCountry, setCCountry] = useState("新加坡 Singapore");
+  const [cName, setCName] = useState("SP Group 中压工商业自定义电价");
+  const [cCurrency, setCCurrency] = useState("SGD");
+  const [cTwoSeason, setCTwoSeason] = useState(false);
+  const [cSummerMonths, setCSummerMonths] = useState("6,7,8,9");
+  const [cWkPeak, setCWkPeak] = useState(0.26);
+  const [cWkStd, setCWkStd] = useState(0.21);
+  const [cWkOff, setCWkOff] = useState(0.16);
+  const [cWePeak, setCWePeak] = useState(0.21);
+  const [cWeStd, setCWeStd] = useState(0.18);
+  const [cWeOff, setCWeOff] = useState(0.15);
+  const [cDemandUnit, setCDemandUnit] = useState<"kW" | "kVA">("kW");
+  const [cDemandRate, setCDemandRate] = useState(11.0);
+  const [cExportLimit, setCExportLimit] = useState(0);
+  const [cExportRate, setCExportRate] = useState(0);
+  const [cEf, setCEf] = useState(0.41);
 
   useEffect(() => {
     api
@@ -39,6 +66,103 @@ export const TariffOutageBuilder: React.FC<TariffOutageBuilderProps> = ({ config
     });
     const firstSeason = item.tariff.seasons?.[0]?.name;
     if (firstSeason) setPreviewSeason(firstSeason);
+  };
+
+  const buildCustomTariffItem = (): LibraryTariffItem => {
+    const parsedSummer = cSummerMonths
+      .split(/[,，\s]+/)
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isInteger(n) && n >= 1 && n <= 12);
+    const summerMonths = parsedSummer.length > 0 ? Array.from(new Set(parsedSummer)) : [6, 7, 8, 9];
+    const regularMonths = Array.from({ length: 12 }, (_, i) => i + 1).filter((m) => !summerMonths.includes(m));
+    const useTwo = cTwoSeason && regularMonths.length > 0;
+
+    const seasons = useTwo
+      ? [
+          { name: "Summer_Custom", months: summerMonths },
+          { name: "Standard_Custom", months: regularMonths },
+        ]
+      : [{ name: "AllYear_Custom", months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] }];
+
+    const makeSeasonRates = (mult: number) => ({
+      weekday: {
+        peak_hours: [9, 10, 11, 17, 18, 19, 20],
+        std_hours: [7, 8, 12, 13, 14, 15, 16, 21],
+        peak: Number((cWkPeak * mult).toFixed(4)),
+        std: Number((cWkStd * mult).toFixed(4)),
+        offpeak: Number((cWkOff * mult).toFixed(4)),
+      },
+      weekend: {
+        peak_hours: [17, 18, 19],
+        std_hours: [8, 9, 10, 11, 12, 13, 14, 15, 16, 20],
+        peak: Number((cWePeak * mult).toFixed(4)),
+        std: Number((cWeStd * mult).toFixed(4)),
+        offpeak: Number((cWeOff * mult).toFixed(4)),
+      },
+    });
+
+    const touRates: Record<string, any> = useTwo
+      ? {
+          Summer_Custom: makeSeasonRates(1.0),
+          Standard_Custom: makeSeasonRates(0.9),
+        }
+      : { AllYear_Custom: makeSeasonRates(1.0) };
+
+    const cur = (cCurrency || "USD").trim().toUpperCase();
+    return {
+      id: `custom_${Date.now()}`,
+      country: cCountry.trim() || "自定义国家",
+      name: cName.trim() || "自定义工商业分时电价",
+      currency: cur,
+      enable_kva_demand: cDemandUnit === "kVA",
+      location_hint: { lat: config.project_meta.location.lat, lon: config.project_meta.location.lon, timezone: config.project_meta.location.timezone },
+      summary: `峰 ${cWkPeak} / 平 ${cWkStd} / 谷 ${cWkOff} ${cur} · 需量 ${cDemandRate}/${cDemandUnit}·月`,
+      tariff: {
+        billing_demand_unit: cDemandUnit,
+        grid_import_limit_kw: config.tariff.grid_import_limit_kw || 5000,
+        grid_export_limit_kw: Math.max(0, cExportLimit),
+        contract_min_demand_kva: config.tariff.contract_min_demand_kva || 0,
+        ratchet_ratio: config.tariff.ratchet_ratio || 0,
+        ratchet_lookback_months: config.tariff.ratchet_lookback_months || 0,
+        seasons,
+        tou_energy_rates: touRates,
+        demand_charges:
+          cDemandRate > 0 ? [{ window_id: "custom_demand", rate_per_unit_month: cDemandRate, active_hours: "all" }] : [],
+        export_feedin_rate_per_kwh: Math.max(0, cExportRate),
+        grid_escalation_pct: config.tariff.grid_escalation_pct,
+        grid_emission_factor_kg_per_kwh: Math.max(0, cEf),
+        tiered_energy_blocks: config.tariff.tiered_energy_blocks ?? null,
+        net_metering_mode: config.tariff.net_metering_mode ?? "none",
+        nem_credit_ratio: config.tariff.nem_credit_ratio ?? 1.0,
+        nem_annual_trueup_rate_per_kwh: config.tariff.nem_annual_trueup_rate_per_kwh ?? 0.04,
+      },
+    };
+  };
+
+  const handleSaveCustomTariff = (saveToLib: boolean) => {
+    const item = buildCustomTariffItem();
+    if (saveToLib) {
+      const next = [...customTariffs, item];
+      setCustomTariffs(next);
+      try {
+        localStorage.setItem(CUSTOM_TARIFF_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota error
+      }
+    }
+    applyTariffPreset(item);
+    setShowCustomForm(false);
+  };
+
+  const handleDeleteCustomTariff = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    const next = customTariffs.filter((x) => x.id !== id);
+    setCustomTariffs(next);
+    try {
+      localStorage.setItem(CUSTOM_TARIFF_KEY, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
   };
 
   const patch = (fn: (draft: ProjectConfig) => void) => {
@@ -148,30 +272,196 @@ export const TariffOutageBuilder: React.FC<TariffOutageBuilderProps> = ({ config
     <div className="space-y-4" onMouseUp={() => setPainting(false)}>
       {/* Global Multi-Country Utility Tariff Library */}
       {tariffLib.length > 0 && (
-        <div className="rounded-xl border border-[#DCE4EE] bg-white p-3.5 shadow-sm space-y-2">
+        <div className="rounded-xl border border-[#DCE4EE] bg-white p-3.5 shadow-sm space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-bold text-[#0F2E4D] flex items-center gap-1.5">
-              <BookOpen className="w-4 h-4 text-[#1565A8]" />
-              全球多国标准电价模板库 (Utility Tariff Library · 一键导入分时电价与需量棘轮规则)
-            </span>
-            <span className="text-[11px] text-slate-500">支持南非 Eskom、中国广东大工业、加州 PG&E、德国、越南 EVN、沙特 SEC、澳洲 NSW</span>
+            <div>
+              <span className="font-bold text-[#0F2E4D] flex items-center gap-1.5">
+                <BookOpen className="w-4 h-4 text-[#1565A8]" />
+                东南亚 / 日本标准电价模板库 &amp; 自定义国家电价 (Utility Tariff Library)
+              </span>
+              <span className="text-[11px] text-slate-500">
+                内置菲律宾、泰国、马来西亚、印度尼西亚、越南、日本、缅甸、柬埔寨标杆电价，并支持手动添加任意国家电价
+              </span>
+            </div>
+            <button
+              type="button"
+              data-testid="toggle-custom-tariff-btn"
+              onClick={() => setShowCustomForm((v) => !v)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0D9468] hover:bg-[#0B7D58] text-white text-[11px] font-semibold shadow-sm transition"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {showCustomForm ? "收起自定义表单" : "手动设置其他国家电价"}
+            </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7 gap-2">
-            {tariffLib.map((item) => {
+
+          {showCustomForm && (
+            <div
+              data-testid="custom-tariff-composer"
+              className="rounded-lg border border-sky-200 bg-[#F8FAFC] p-3 space-y-2.5 text-xs"
+            >
+              <div className="font-bold text-[#0F2E4D]">手动新建任意国家 / 电网公司电价模板</div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-2">
+                <div>
+                  <label className="text-[10.5px] text-slate-500">国家 / 地区名</label>
+                  <input
+                    type="text"
+                    value={cCountry}
+                    onChange={(e) => setCCountry(e.target.value)}
+                    className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
+                  />
+                </div>
+                <div className="col-span-2">
+                  <label className="text-[10.5px] text-slate-500">电价方案 / 电网名称</label>
+                  <input
+                    type="text"
+                    value={cName}
+                    onChange={(e) => setCName(e.target.value)}
+                    className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="text-[10.5px] text-slate-500">货币代码</label>
+                  <input
+                    type="text"
+                    list="mg-currency-list"
+                    value={cCurrency}
+                    onChange={(e) => setCCurrency(e.target.value)}
+                    className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-slate-900"
+                  />
+                  <datalist id="mg-currency-list">
+                    {["USD", "PHP", "THB", "MYR", "IDR", "VND", "JPY", "MMK", "KHR", "SGD", "CNY", "EUR", "AUD", "INR"].map(
+                      (c) => (
+                        <option key={c} value={c} />
+                      )
+                    )}
+                  </datalist>
+                </div>
+                <div>
+                  <label className="text-[10.5px] text-slate-500">季节模式</label>
+                  <select
+                    value={cTwoSeason ? "two" : "one"}
+                    onChange={(e) => setCTwoSeason(e.target.value === "two")}
+                    className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
+                  >
+                    <option value="one">全年单季 (1~12月)</option>
+                    <option value="two">双季 (夏季 + 常规)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[10.5px] text-slate-500">{cTwoSeason ? "夏季月份" : "需量单位"}</label>
+                  {cTwoSeason ? (
+                    <input
+                      type="text"
+                      value={cSummerMonths}
+                      onChange={(e) => setCSummerMonths(e.target.value)}
+                      placeholder="6,7,8,9"
+                      className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-slate-900"
+                    />
+                  ) : (
+                    <select
+                      value={cDemandUnit}
+                      onChange={(e) => setCDemandUnit(e.target.value as "kW" | "kVA")}
+                      className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 text-slate-900"
+                    >
+                      <option value="kW">kW 有功需量</option>
+                      <option value="kVA">kVA 视在需量</option>
+                    </select>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                <div>
+                  <label className="text-[10.5px] text-slate-500">工作日尖峰 ({cCurrency})</label>
+                  <input type="number" step={0.005} value={cWkPeak} onChange={(e) => setCWkPeak(Number(e.target.value))} className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-slate-900" />
+                </div>
+                <div>
+                  <label className="text-[10.5px] text-slate-500">工作日平段</label>
+                  <input type="number" step={0.005} value={cWkStd} onChange={(e) => setCWkStd(Number(e.target.value))} className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-slate-900" />
+                </div>
+                <div>
+                  <label className="text-[10.5px] text-slate-500">工作日低谷</label>
+                  <input type="number" step={0.005} value={cWkOff} onChange={(e) => setCWkOff(Number(e.target.value))} className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-slate-900" />
+                </div>
+                <div>
+                  <label className="text-[10.5px] text-slate-500">周末峰/平/谷</label>
+                  <div className="mt-0.5 flex gap-1">
+                    <input type="number" step={0.01} title="周末峰" value={cWePeak} onChange={(e) => setCWePeak(Number(e.target.value))} className="w-1/3 rounded border border-slate-300 bg-white px-1 py-1 font-mono text-slate-900" />
+                    <input type="number" step={0.01} title="周末平" value={cWeStd} onChange={(e) => setCWeStd(Number(e.target.value))} className="w-1/3 rounded border border-slate-300 bg-white px-1 py-1 font-mono text-slate-900" />
+                    <input type="number" step={0.01} title="周末谷" value={cWeOff} onChange={(e) => setCWeOff(Number(e.target.value))} className="w-1/3 rounded border border-slate-300 bg-white px-1 py-1 font-mono text-slate-900" />
+                  </div>
+                </div>
+                <div>
+                  <label className="text-[10.5px] text-slate-500">需量单价 (/{cDemandUnit}·月)</label>
+                  <input type="number" step={0.5} value={cDemandRate} onChange={(e) => setCDemandRate(Number(e.target.value))} className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-slate-900" />
+                </div>
+                <div>
+                  <label className="text-[10.5px] text-slate-500">允许上网 (kW,0=防逆流)</label>
+                  <input type="number" step={100} value={cExportLimit} onChange={(e) => setCExportLimit(Number(e.target.value))} className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-slate-900" />
+                </div>
+                <div>
+                  <label className="text-[10.5px] text-slate-500">上网结算价 ({cCurrency}/kWh)</label>
+                  <input type="number" step={0.005} value={cExportRate} onChange={(e) => setCExportRate(Number(e.target.value))} className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-slate-900" />
+                </div>
+                <div>
+                  <label className="text-[10.5px] text-slate-500">电网碳排 (kg/kWh)</label>
+                  <input type="number" step={0.02} value={cEf} onChange={(e) => setCEf(Number(e.target.value))} className="mt-0.5 w-full rounded border border-slate-300 bg-white px-2 py-1 font-mono text-slate-900" />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  data-testid="apply-custom-tariff-btn"
+                  onClick={() => handleSaveCustomTariff(false)}
+                  className="px-3 py-1 rounded-md border border-[#1565A8] text-[#1565A8] bg-white hover:bg-sky-50 font-semibold"
+                >
+                  仅应用到当前项目
+                </button>
+                <button
+                  type="button"
+                  data-testid="save-custom-tariff-btn"
+                  onClick={() => handleSaveCustomTariff(true)}
+                  className="px-3.5 py-1 rounded-md bg-[#1565A8] hover:bg-[#10528A] text-white font-semibold shadow-sm"
+                >
+                  保存并加入模板库
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+            {[...tariffLib, ...customTariffs].map((item) => {
               const active = activeTariffId === item.id;
+              const isCustom = item.id.startsWith("custom_");
               return (
                 <button
                   key={item.id}
                   type="button"
                   data-testid={`tariff-preset-${item.id}`}
                   onClick={() => applyTariffPreset(item)}
-                  className={`text-left rounded-lg border p-2 transition ${
+                  className={`relative text-left rounded-lg border p-2.5 transition ${
                     active
                       ? "bg-[#EFF6FF] border-[#1565A8] ring-1 ring-[#1565A8]/30"
+                      : isCustom
+                      ? "bg-emerald-50/40 border-emerald-200 hover:border-emerald-400"
                       : "bg-[#FAFBFD] border-slate-200 hover:border-sky-300 hover:bg-sky-50/40"
                   }`}
                 >
-                  <div className="text-[10.5px] font-bold text-[#1565A8]">{item.country}</div>
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[10.5px] font-bold text-[#1565A8]">
+                      {item.country} {isCustom ? "· 自定义" : ""}
+                    </span>
+                    {isCustom && (
+                      <span
+                        onClick={(e) => handleDeleteCustomTariff(item.id, e)}
+                        title="删除自定义模板"
+                        className="text-slate-400 hover:text-rose-600 p-0.5"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </span>
+                    )}
+                  </div>
                   <div className="text-[11px] font-semibold text-slate-900 truncate mt-0.5" title={item.name}>
                     {item.name}
                   </div>
@@ -199,6 +489,19 @@ export const TariffOutageBuilder: React.FC<TariffOutageBuilderProps> = ({ config
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
+            <div className="flex items-center gap-1 bg-[#F1F5F9] rounded-lg px-2 py-1 border border-slate-200">
+              <span className="text-[11px] text-slate-500">币种</span>
+              <input
+                type="text"
+                value={config.project_meta.currency}
+                onChange={(e) =>
+                  patch((d) => {
+                    d.project_meta.currency = e.target.value.toUpperCase() || "USD";
+                  })
+                }
+                className="w-12 bg-white rounded border border-slate-300 px-1 py-0.5 font-mono text-[11px] text-center text-slate-900"
+              />
+            </div>
             <div className="flex bg-[#F1F5F9] rounded-lg p-0.5 border border-slate-200">
               <button
                 onClick={() => setDayType("weekday")}

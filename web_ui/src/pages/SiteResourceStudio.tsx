@@ -21,12 +21,16 @@ interface SiteResourceStudioProps {
 }
 
 const SITE_PRESETS = [
-  { id: "jhb", name: "南非约翰内斯堡", lat: -26.204, lon: 28.047, tz: "Africa/Johannesburg" },
+  { id: "manila", name: "菲律宾马尼拉", lat: 14.599, lon: 120.984, tz: "Asia/Manila" },
+  { id: "bangkok", name: "泰国曼谷", lat: 13.756, lon: 100.502, tz: "Asia/Bangkok" },
+  { id: "kl", name: "马来吉隆坡", lat: 3.139, lon: 101.687, tz: "Asia/Kuala_Lumpur" },
+  { id: "jakarta", name: "印尼雅加达", lat: -6.209, lon: 106.846, tz: "Asia/Jakarta" },
+  { id: "hcmc", name: "越南胡志明", lat: 10.823, lon: 106.63, tz: "Asia/Ho_Chi_Minh" },
+  { id: "tokyo", name: "日本东京", lat: 35.676, lon: 139.65, tz: "Asia/Tokyo" },
+  { id: "yangon", name: "缅甸仰光", lat: 16.841, lon: 96.174, tz: "Asia/Yangon" },
+  { id: "phnompenh", name: "柬埔寨金边", lat: 11.556, lon: 104.928, tz: "Asia/Phnom_Penh" },
   { id: "hainan", name: "海南海岛", lat: 19.2, lon: 110.48, tz: "Asia/Shanghai" },
   { id: "shanghai", name: "上海智算", lat: 31.23, lon: 121.47, tz: "Asia/Shanghai" },
-  { id: "riyadh", name: "沙特利雅得", lat: 24.714, lon: 46.675, tz: "Asia/Riyadh" },
-  { id: "munich", name: "德国慕尼黑", lat: 48.135, lon: 11.582, tz: "Europe/Berlin" },
-  { id: "texas", name: "美国德州", lat: 30.267, lon: -97.743, tz: "America/Chicago" },
 ];
 
 const MONTH_START_DAYS: Record<number, string> = {
@@ -47,7 +51,7 @@ const MONTH_START_DAYS: Record<number, string> = {
 const DAY_AXIS = Array.from({ length: 365 }, (_, i) => i + 1);
 const HOUR_AXIS = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, "0")}h`);
 
-// Simplified Equirectangular Continent Polygons projected directly onto 720x360 canvas:
+// Accurate Equirectangular Continent & Island Polygons projected onto 720x360 canvas:
 // x = (lon + 180) * 2, y = (90 - lat) * 2
 const WORLD_CONTINENT_POLYGONS: number[][][] = [
   // North America
@@ -65,31 +69,63 @@ const WORLD_CONTINENT_POLYGONS: number[][][] = [
     [-9, 36], [-9, 43], [-2, 44], [2, 51], [8, 54], [6, 61], [18, 70], [32, 70],
     [55, 68], [60, 52], [42, 43], [28, 41], [18, 40], [12, 44], [3, 42], [-5, 36],
   ],
+  // UK & Ireland
+  [[-6, 50], [-5, 58], [-1, 58], [1.5, 52], [0, 50.5]],
   // Africa
   [
     [-17, 15], [-6, 35], [10, 37], [25, 32], [33, 30], [43, 12], [51, 11], [41, -2],
     [40, -15], [34, -26], [20, -35], [15, -26], [12, -12], [9, 4], [-8, 5], [-16, 11],
   ],
-  // Asia + Middle East + SE Asia
+  // Madagascar
+  [[44, -25], [47, -25], [50, -12], [47, -14], [44, -20]],
+  // Eurasia Mainland + Indochina & Malay Peninsula
   [
     [28, 41], [42, 42], [56, 52], [65, 68], [105, 74], [145, 70], [172, 65],
-    [160, 55], [142, 46], [130, 35], [121, 31], [116, 22], [108, 16], [104, 2],
-    [98, 8], [90, 22], [78, 8], [68, 24], [56, 25], [48, 29], [36, 34],
+    [160, 55], [142, 46], [135, 44], [129, 35], [126, 38], [122, 40], [121, 31],
+    [116, 22], [109, 20], [109, 12], [105, 9], [100, 13], [102, 5], [104, 1.3],
+    [100, 6], [98, 12], [96, 16], [94, 16], [92, 21], [88, 22], [78, 8], [72, 20],
+    [66, 24], [56, 25], [48, 29], [36, 34],
   ],
-  // Australia
+  // Hainan & Taiwan
+  [[108.6, 19.8], [110.9, 20.1], [110.4, 18.2], [108.7, 18.5]],
+  [[120.1, 22.0], [121.9, 25.1], [121.5, 22.5], [120.4, 21.9]],
+  // Japan Archipelago (Kyushu, Honshu, Hokkaido)
+  [[130, 31.5], [131.5, 33.5], [136, 34.5], [140.5, 36], [141.5, 41], [139.5, 41], [136, 36.5], [132, 34]],
+  [[140.5, 41.5], [145.5, 43.5], [142, 45.4], [140, 42.5]],
+  // Philippines (Luzon & Mindanao)
+  [[119.8, 18.4], [122.4, 18.1], [122.5, 14.0], [120.2, 13.8]],
+  [[122.0, 9.5], [126.2, 9.0], [125.6, 6.0], [122.0, 6.8]],
+  // Indonesia Archipelago (Sumatra, Java, Borneo, Sulawesi, Papua West)
+  [[95.5, 5.5], [99.5, 3.0], [105.8, -5.8], [103.5, -5.8], [97.5, 1.5]],
+  [[105.5, -6.1], [114.4, -7.8], [114.4, -8.7], [106.0, -7.2]],
+  [[109.0, 1.5], [117.5, 6.8], [118.8, 1.0], [116.0, -3.8], [110.5, -3.2]],
+  [[119.0, 1.2], [125.0, 1.5], [122.8, -4.5], [119.3, -5.4]],
+  [[132.0, -2.0], [141.0, -2.5], [141.0, -8.5], [135.0, -4.5]],
+  // Australia & New Zealand
   [
     [114, -22], [129, -14], [142, -11], [153, -27], [149, -38], [137, -35], [124, -34], [115, -34],
   ],
+  [[167, -46], [178, -37], [175, -35], [166, -45]],
   // Greenland
   [
     [-52, 60], [-42, 82], [-20, 81], [-22, 70], [-44, 60],
   ],
-  // Japan / Indonesia accent islands
-  [[130, 31], [136, 34], [141, 38], [144, 44], [140, 41], [134, 35]],
 ];
 
 function lonLatToSvg(lon: number, lat: number): [number, number] {
   return [(lon + 180) * 2, (90 - lat) * 2];
+}
+
+function getSvgLatLon(svg: SVGSVGElement, clientX: number, clientY: number): [number, number] | null {
+  const ctm = svg.getScreenCTM();
+  if (!ctm) return null;
+  const pt = svg.createSVGPoint();
+  pt.x = clientX;
+  pt.y = clientY;
+  const svgPt = pt.matrixTransform(ctm.inverse());
+  const x = Math.max(0, Math.min(720, svgPt.x));
+  const y = Math.max(0, Math.min(360, svgPt.y));
+  return [90 - y / 2, x / 2 - 180];
 }
 
 export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
@@ -113,6 +149,7 @@ export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
   const [preview, setPreview] = useState<ProfilePreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [dmapType, setDmapType] = useState<"load_kw" | "pv_pu" | "temp_c" | "wind_ms">("load_kw");
+  const [hoverCoord, setHoverCoord] = useState<[number, number] | null>(null);
 
   const pvUploadRef = useRef<HTMLInputElement | null>(null);
   const loadUploadRef = useRef<HTMLInputElement | null>(null);
@@ -250,12 +287,14 @@ export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
   };
 
   const handleMapClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const xPct = (e.clientX - rect.left) / rect.width;
-    const yPct = (e.clientY - rect.top) / rect.height;
-    const lon = xPct * 360 - 180;
-    const lat = 90 - yPct * 180;
-    updateLocation(lat, lon);
+    const coord = getSvgLatLon(e.currentTarget, e.clientX, e.clientY);
+    if (!coord) return;
+    updateLocation(coord[0], coord[1]);
+  };
+
+  const handleMapMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    const coord = getSvgLatLon(e.currentTarget, e.clientX, e.clientY);
+    if (coord) setHoverCoord([Number(coord[0].toFixed(2)), Number(coord[1].toFixed(2))]);
   };
 
   // DMap ECharts Heatmap Option
@@ -716,17 +755,29 @@ export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
               <Crosshair className="w-4 h-4 text-[#1565A8]" />
               <span>全球经纬度交互选址地图 (点击任意位置落点)</span>
             </div>
-            <span className="font-mono text-[11px] text-slate-600">
-              Lat {loc.lat.toFixed(3)}° · Lon {loc.lon.toFixed(3)}°
-            </span>
+            <div className="flex items-center gap-3 font-mono text-[11px]">
+              {hoverCoord && (
+                <span className="text-sky-700 bg-sky-50 px-2 py-0.5 rounded border border-sky-200">
+                  鼠标 {hoverCoord[0].toFixed(2)}°, {hoverCoord[1].toFixed(2)}°
+                </span>
+              )}
+              <span className="text-slate-700 font-semibold">
+                落点 Lat {loc.lat.toFixed(3)}° · Lon {loc.lon.toFixed(3)}°
+              </span>
+            </div>
           </div>
 
           <div className="p-3 bg-[#F8FAFC] flex-1 flex items-center justify-center">
             <svg
+              data-testid="world-map-svg"
               viewBox="0 0 720 360"
+              preserveAspectRatio="xMidYMid meet"
               onClick={handleMapClick}
-              className="w-full h-auto max-h-[295px] rounded-lg border border-[#DCE4EE] bg-[#EEF5FC] cursor-crosshair select-none"
+              onMouseMove={handleMapMouseMove}
+              onMouseLeave={() => setHoverCoord(null)}
+              className="aspect-[2/1] w-full max-w-[660px] h-auto rounded-lg border border-[#DCE4EE] bg-[#EEF5FC] cursor-crosshair select-none block"
             >
+              <rect x={0} y={0} width={720} height={360} fill="#EEF5FC" />
               {/* 30 deg Graticule */}
               {[-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150].map((lon) => {
                 const [x] = lonLatToSvg(lon, 0);
@@ -793,25 +844,37 @@ export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
                 );
               })}
 
-              {/* Preset Pins */}
+              {/* Preset Pins (compact dots; non-blocking) */}
               {SITE_PRESETS.map((p) => {
                 const [px, py] = lonLatToSvg(p.lon, p.lat);
+                const labelDx = p.id === "hcmc" || p.id === "bangkok" || p.id === "yangon" ? -34 : p.id === "kl" ? -28 : 5;
+                const labelDy = p.id === "kl" || p.id === "jakarta" ? 8 : p.id === "phnompenh" ? -4 : 3;
                 return (
-                  <g key={p.id}>
-                    <circle cx={px} cy={py} r={3.5} fill="#1565A8" opacity={0.75} />
+                  <g key={p.id} style={{ pointerEvents: "none" }}>
+                    <circle cx={px} cy={py} r={2.8} fill="#1565A8" opacity={0.85} />
                     <text
-                      x={px + 6}
-                      y={py + 3}
-                      fontSize={9}
+                      x={px + labelDx}
+                      y={py + labelDy}
+                      fontSize={7.5}
                       fill="#1E3A5F"
                       fontWeight={600}
-                      style={{ pointerEvents: "none" }}
                     >
                       {p.name}
                     </text>
                   </g>
                 );
               })}
+
+              {/* Hover Cursor Guide */}
+              {hoverCoord && (() => {
+                const [hx, hy] = lonLatToSvg(hoverCoord[1], hoverCoord[0]);
+                return (
+                  <g style={{ pointerEvents: "none" }}>
+                    <line x1={hx} y1={0} x2={hx} y2={360} stroke="#1565A8" strokeOpacity={0.28} strokeDasharray="2 3" />
+                    <line x1={0} y1={hy} x2={720} y2={hy} stroke="#1565A8" strokeOpacity={0.28} strokeDasharray="2 3" />
+                  </g>
+                );
+              })()}
 
               {/* Active Target Crosshair */}
               <g style={{ pointerEvents: "none" }}>

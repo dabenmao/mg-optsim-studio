@@ -155,6 +155,8 @@ class TestWebApi(unittest.TestCase):
                 p.unlink(missing_ok=True)
 
     def test_library_catalog(self):
+        from mg_optsim.schemas.config import TariffConfig
+
         r = self.client.get("/api/library")
         self.assertEqual(r.status_code, 200)
         cat = r.json()
@@ -162,7 +164,21 @@ class TestWebApi(unittest.TestCase):
         self.assertGreaterEqual(len(cat["diesel"]), 5)
         self.assertGreaterEqual(len(cat["pv"]), 3)
         self.assertGreaterEqual(len(cat["wind"]), 3)
-        self.assertEqual(len(cat["tariffs"]), 7)
+        self.assertEqual(len(cat["tariffs"]), 8)
+        expected_ids = {
+            "ph_meralco_ind",
+            "th_pea_mea_tou",
+            "my_tnb_e2_c2",
+            "id_pln_i3",
+            "vn_evn_industrial",
+            "jp_tepco_hv",
+            "mm_moee_ind",
+            "kh_edc_mv_ind",
+        }
+        actual_ids = {item["id"] for item in cat["tariffs"]}
+        self.assertEqual(actual_ids, expected_ids)
+        for item in cat["tariffs"]:
+            TariffConfig.model_validate(item["tariff"])
 
     def test_discrete_bess_wind_ev_dr_pipeline(self):
         from mg_optsim.ems_sim.state_machine import FiveStateEmsSimulator
