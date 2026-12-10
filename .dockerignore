@@ -1,0 +1,15 @@
+.git
+.gitignore
+__pycache__
+*.pyc
+*.pyo
+.pytest_cache
+web_ui/node_modules
+web_ui/dist
+outputs/web_runs
+outputs/web_uploads
+outputs/weather_cache
+tests
+*.egg-info
+.venv
+venv

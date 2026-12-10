@@ -1,0 +1,142 @@
+"""Scenario Template A: Overseas weak-grid high-demand C&I microgrid (South Africa 5 MW demo)."""
+
+from __future__ import annotations
+
+from mg_optsim.schemas.config import (
+    AssetsCandidateConfig,
+    BessCandidateConfig,
+    DayTypeRates,
+    DemandWindowDef,
+    DieselPoolConfig,
+    EmsSettingsConfig,
+    FinanceConfig,
+    GridReliabilityConfig,
+    HourRates,
+    LoadsConfig,
+    LocationConfig,
+    ProjectConfig,
+    ProjectMeta,
+    PvCandidateConfig,
+    ScenarioFlags,
+    SeasonDef,
+    SocLayersConfig,
+    StabilityConfig,
+    TariffConfig,
+    VollConfig,
+)
+
+
+def build_overseas_ci_config() -> ProjectConfig:
+    return ProjectConfig(
+        project_meta=ProjectMeta(
+            project_name="SouthAfrica_CI_PV_BESS_DG_Demo",
+            scenario_template="overseas_ci",
+            currency="USD",
+            timestep_h=0.25,
+            project_years=20,
+            location=LocationConfig(lat=-26.2041, lon=28.0473, timezone="Africa/Johannesburg"),
+        ),
+        scenario_flags=ScenarioFlags(
+            coupling_topology="ac_coupled",
+            enable_kva_demand=True,
+            enable_pcs_reactive_comp=True,
+            enable_4tier_soc=True,
+            enable_gfm_ratio=True,
+            enable_seamless_check=True,
+            enable_flex_load=False,
+            enable_aidc_physics=False,
+            enable_multi_year_aging=True,
+        ),
+        tariff=TariffConfig(
+            billing_demand_unit="kVA",
+            grid_import_limit_kw=5000.0,
+            grid_export_limit_kw=0.0,
+            contract_min_demand_kva=1000.0,
+            ratchet_ratio=0.80,
+            ratchet_lookback_months=11,
+            seasons=[
+                SeasonDef(name="HighDemand_Winter", months=[6, 7, 8]),
+                SeasonDef(name="Standard_Summer", months=[1, 2, 3, 4, 5, 9, 10, 11, 12]),
+            ],
+            tou_energy_rates={
+                "HighDemand_Winter": DayTypeRates(
+                    weekday=HourRates(peak_hours=[7, 8, 9, 18, 19], std_hours=[6, 10, 11, 12, 13, 14, 15, 16, 17, 20, 21], peak=0.24, std=0.13, offpeak=0.07),
+                    weekend=HourRates(peak_hours=[], std_hours=[7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21], peak=0.13, std=0.11, offpeak=0.06),
+                ),
+                "Standard_Summer": DayTypeRates(
+                    weekday=HourRates(peak_hours=[7, 8, 9, 18, 19], std_hours=[6, 10, 11, 12, 13, 14, 15, 16, 17, 20, 21], peak=0.16, std=0.10, offpeak=0.06),
+                    weekend=HourRates(peak_hours=[], std_hours=[7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21], peak=0.10, std=0.08, offpeak=0.05),
+                ),
+            },
+            demand_charges=[
+                DemandWindowDef(window_id="w0_all_hours", rate_per_unit_month=16.5, active_hours="all"),
+                DemandWindowDef(window_id="w1_peak_window", rate_per_unit_month=6.0, active_hours=[7, 8, 9, 18, 19]),
+            ],
+            export_feedin_rate_per_kwh=0.0,
+            grid_escalation_pct=0.04,
+            grid_emission_factor_kg_per_kwh=0.88,
+        ),
+        grid_reliability=GridReliabilityConfig(
+            outage_mode="stochastic",
+            saifi_events_per_year=45.0,
+            saidi_mean_hours_per_event=4.0,
+            advance_notice_hours=1.0,
+            seamless_switch_target_ms=20.0,
+            seamless_critical_scope="tier1_tier2",
+            random_seed=2026,
+        ),
+        loads=LoadsConfig(
+            synthetic_peak_kw=5000.0,
+            tier_shares=(0.45, 0.35, 0.20),
+            default_power_factor=0.82,
+            voll_per_kwh=VollConfig(tier1=50.0, tier2=4.5, tier3=0.8),
+        ),
+        assets_candidate=AssetsCandidateConfig(
+            pv=PvCandidateConfig(
+                allow_sizing=True,
+                p_dc_min_kwp=0.0,
+                p_dc_max_kwp=8000.0,
+                dc_ac_ratio_bounds=(1.05, 1.45),
+                capex_dc_per_kwp=520.0,
+                capex_ac_per_kwac=95.0,
+                om_pct_capex=0.015,
+                annual_eq_hours_target=1750.0,
+            ),
+            bess=BessCandidateConfig(
+                allow_sizing=True,
+                e_min_kwh=0.0,
+                e_max_kwh=15000.0,
+                p_min_kw=0.0,
+                p_max_kw=8000.0,
+                c_rate_bounds=(0.25, 1.0),
+                capex_energy_per_kwh=145.0,
+                capex_pcs_per_kw=75.0,
+                soc_layers=SocLayersConfig(min=0.15, backup=0.30, alert=0.90, work_max=0.90),
+            ),
+            diesel_pool=DieselPoolConfig(
+                allow_sizing=True,
+                units_kw=[1500.0, 1500.0, 1000.0],
+                capex_per_kw=320.0,
+                min_load_ratio=0.30,
+                fuel_price_per_l=1.15,
+            ),
+            stability=StabilityConfig(gfl_gfm_alpha=2.0, gfl_dg_beta=1.5),
+        ),
+        ems_settings=EmsSettingsConfig(
+            dg_dispatch_mode="eco_cruise",
+            dg_soc_on=0.22,
+            dg_soc_off=0.55,
+            forecast_horizon_h=12.0,
+            forecast_rmse_pct=0.08,
+        ),
+        finance=FinanceConfig(
+            epc_other_overhead_pct=0.12,
+            sts_mgcc_fixed_capex=180000.0,
+            wacc_real=0.075,
+            debt_ratio=0.70,
+            debt_interest_rate=0.055,
+            debt_tenor_years=12,
+            tax_rate=0.27,
+            depreciation_method="macrs_5y",
+        ),
+    )

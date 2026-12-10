@@ -1,0 +1,352 @@
+{
+  "schema_version": "1.0.0",
+  "project_meta": {
+    "project_name": "Island_Port_30MW_GFM_Microgrid",
+    "scenario_template": "island_gfm",
+    "currency": "USD",
+    "timestep_h": 1.0,
+    "project_years": 20,
+    "location": {
+      "lat": 20.0,
+      "lon": 110.3,
+      "timezone": "Asia/Shanghai"
+    }
+  },
+  "scenario_flags": {
+    "coupling_topology": "ac_coupled",
+    "enable_kva_demand": false,
+    "enable_pcs_reactive_comp": false,
+    "enable_4tier_soc": true,
+    "enable_gfm_ratio": true,
+    "enable_seamless_check": true,
+    "enable_flex_load": true,
+    "enable_aidc_physics": false,
+    "enable_multi_year_aging": true
+  },
+  "tariff": {
+    "billing_demand_unit": "kW",
+    "grid_import_limit_kw": 26000.0,
+    "grid_export_limit_kw": 2000.0,
+    "contract_min_demand_kva": 0.0,
+    "ratchet_ratio": 0.0,
+    "ratchet_lookback_months": 0,
+    "seasons": [
+      {
+        "name": "AllYear",
+        "months": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ]
+      }
+    ],
+    "tou_energy_rates": {
+      "AllYear": {
+        "weekday": {
+          "peak_hours": [
+            9,
+            10,
+            17,
+            18,
+            19,
+            20,
+            21
+          ],
+          "std_hours": [
+            7,
+            8,
+            15,
+            16,
+            22
+          ],
+          "peak": 0.18,
+          "std": 0.12,
+          "offpeak": 0.072
+        },
+        "weekend": {
+          "peak_hours": [
+            9,
+            10,
+            17,
+            18,
+            19,
+            20,
+            21
+          ],
+          "std_hours": [
+            7,
+            8,
+            15,
+            16,
+            22
+          ],
+          "peak": 0.18,
+          "std": 0.12,
+          "offpeak": 0.072
+        }
+      }
+    },
+    "demand_charges": [
+      {
+        "window_id": "w0_all_hours",
+        "rate_per_unit_month": 0.0,
+        "active_hours": "all"
+      }
+    ],
+    "export_feedin_rate_per_kwh": 0.054,
+    "grid_escalation_pct": 0.015,
+    "grid_emission_factor_kg_per_kwh": 0.58,
+    "tiered_energy_blocks": null
+  },
+  "grid_reliability": {
+    "outage_mode": "scheduled",
+    "saifi_events_per_year": 0.0,
+    "saidi_mean_hours_per_event": 2.0,
+    "advance_notice_hours": 4.0,
+    "seamless_switch_target_ms": 20.0,
+    "seamless_critical_scope": "tier1_tier2",
+    "scheduled_outages": [
+      {
+        "start_hour": 427,
+        "duration_hours": 6.0,
+        "warned": false,
+        "label": "GridTrip_EveningPeak"
+      },
+      {
+        "start_hour": 1188,
+        "duration_hours": 6.0,
+        "warned": true,
+        "label": "SpringMaint"
+      },
+      {
+        "start_hour": 1963,
+        "duration_hours": 8.0,
+        "warned": false,
+        "label": "SpringThunderstorm"
+      },
+      {
+        "start_hour": 2652,
+        "duration_hours": 6.0,
+        "warned": false,
+        "label": "MiddayHighPVTrip"
+      },
+      {
+        "start_hour": 3428,
+        "duration_hours": 8.0,
+        "warned": false,
+        "label": "EarlySummerFault"
+      },
+      {
+        "start_hour": 4122,
+        "duration_hours": 6.0,
+        "warned": false,
+        "label": "CraneImpactTrip"
+      },
+      {
+        "start_hour": 4680,
+        "duration_hours": 72.0,
+        "warned": true,
+        "label": "SuperTyphoonA_72h"
+      },
+      {
+        "start_hour": 5227,
+        "duration_hours": 8.0,
+        "warned": false,
+        "label": "SummerLowFreqTrip"
+      },
+      {
+        "start_hour": 5890,
+        "duration_hours": 60.0,
+        "warned": true,
+        "label": "StrongTyphoonB_60h"
+      },
+      {
+        "start_hour": 6421,
+        "duration_hours": 6.0,
+        "warned": false,
+        "label": "AutumnExportTrip"
+      },
+      {
+        "start_hour": 6980,
+        "duration_hours": 36.0,
+        "warned": true,
+        "label": "AutumnTyphoon_36h"
+      },
+      {
+        "start_hour": 7458,
+        "duration_hours": 6.0,
+        "warned": true,
+        "label": "SubstationMaint"
+      },
+      {
+        "start_hour": 7987,
+        "duration_hours": 6.0,
+        "warned": false,
+        "label": "WinterGaleFault"
+      },
+      {
+        "start_hour": 8467,
+        "duration_hours": 6.0,
+        "warned": false,
+        "label": "YearEndTrip"
+      }
+    ],
+    "random_seed": 2026
+  },
+  "loads": {
+    "tier1_critical_profile_path": null,
+    "tier2_important_profile_path": null,
+    "tier3_curtailable_profile_path": null,
+    "pv_profile_path": null,
+    "temp_profile_path": null,
+    "synthetic_peak_kw": 30000.0,
+    "tier_shares": [
+      0.45,
+      0.35,
+      0.2
+    ],
+    "default_power_factor": 0.9,
+    "voll_per_kwh": {
+      "tier1": 50.0,
+      "tier2": 0.65,
+      "tier3": 0.15
+    },
+    "flex_load": {
+      "daily_energy_req_kwh": 95000.0,
+      "p_min_kw": 1000.0,
+      "p_max_kw": 6000.0
+    },
+    "aidc_params": {
+      "pue_base": 1.18,
+      "a1_free_slope": 0.008,
+      "a2_chiller_quad": 0.0005,
+      "t_free_c": 15.0,
+      "t_chiller_c": 26.0,
+      "it_base_kw": 32000.0,
+      "it_peak_kw": 38000.0,
+      "max_grid_ramp_kw_per_h": 10000.0,
+      "n_plus_1_required": false,
+      "min_cfe_ratio": 0.0
+    }
+  },
+  "assets_candidate": {
+    "pv": {
+      "allow_sizing": true,
+      "p_dc_min_kwp": 0.0,
+      "p_dc_max_kwp": 55000.0,
+      "dc_ac_ratio_bounds": [
+        1.05,
+        1.4
+      ],
+      "capex_dc_per_kwp": 570.0,
+      "capex_ac_per_kwac": 60.0,
+      "om_pct_capex": 0.013,
+      "annual_degradation_pct": 0.004,
+      "is_grid_forming_pv": false,
+      "annual_eq_hours_target": 1380.0
+    },
+    "bess": {
+      "allow_sizing": true,
+      "e_min_kwh": 0.0,
+      "e_max_kwh": 80000.0,
+      "p_min_kw": 0.0,
+      "p_max_kw": 35000.0,
+      "c_rate_bounds": [
+        0.25,
+        0.8
+      ],
+      "capex_energy_per_kwh": 125.0,
+      "capex_pcs_per_kw": 60.0,
+      "om_pct_capex": 0.018,
+      "soc_layers": {
+        "min": 0.15,
+        "backup": 0.3,
+        "alert": 0.9,
+        "work_max": 0.9
+      },
+      "eta_ch": 0.927,
+      "eta_dis": 0.927,
+      "self_discharge_per_h": 0.0001,
+      "wear_cost_per_kwh": 0.018,
+      "pcs_overload_ratio": 1.5,
+      "pcs_dyn_derate": 0.85,
+      "eol_soh_threshold": 0.8,
+      "augmentation_cost_per_kwh": 65.0,
+      "aux_cooling_pct": 0.015
+    },
+    "diesel_pool": {
+      "allow_sizing": true,
+      "units_kw": [
+        2000.0,
+        2000.0,
+        2000.0,
+        2000.0,
+        2000.0,
+        2000.0,
+        2000.0,
+        2000.0
+      ],
+      "fixed_selected_count": null,
+      "capex_per_kw": 340.0,
+      "min_load_ratio": 0.3,
+      "fuel_intercept_l_per_h_kw": 0.022,
+      "fuel_slope_l_per_kwh": 0.228,
+      "fuel_price_per_l": 1.2,
+      "fuel_escalation_pct": 0.02,
+      "om_var_per_h_kw": 0.012,
+      "om_fix_per_kw_yr": 8.0,
+      "start_cost_per_event": 30.0,
+      "min_up_hours": 1.0,
+      "min_down_hours": 1.0,
+      "cold_start_bridge_h": 0.0167,
+      "fuel_emission_kg_per_l": 2.68
+    },
+    "stability": {
+      "gfl_gfm_alpha": 2.0,
+      "gfl_dg_beta": 1.5,
+      "res_load_pct": 0.1,
+      "res_pv_pct": 0.25,
+      "res_energy_bridge_h": 0.25
+    }
+  },
+  "ems_settings": {
+    "dg_dispatch_mode": "eco_cruise",
+    "dg_soc_on": 0.22,
+    "dg_soc_off": 0.55,
+    "forecast_horizon_h": 12.0,
+    "forecast_rmse_pct": 0.05,
+    "arbitrage_min_spread_ratio": 1.08
+  },
+  "finance": {
+    "epc_other_overhead_pct": 0.12,
+    "sts_mgcc_fixed_capex": 2300000.0,
+    "flex_retrofit_capex": 540000.0,
+    "wacc_real": 0.065,
+    "debt_ratio": 0.7,
+    "debt_interest_rate": 0.038,
+    "debt_tenor_years": 15,
+    "repayment_method": "annuity",
+    "tax_rate": 0.25,
+    "tax_holiday_mode": "china_3_3",
+    "depreciation_method": "straight_line",
+    "salvage_value_pct": 0.04,
+    "base_case_diesel_units_kw": [
+      2000.0,
+      2000.0,
+      2000.0,
+      2000.0,
+      2000.0,
+      2000.0,
+      2000.0
+    ]
+  }
+}

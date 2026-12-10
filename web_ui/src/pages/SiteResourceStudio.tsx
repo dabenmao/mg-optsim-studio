@@ -1,0 +1,948 @@
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  CloudSun,
+  Crosshair,
+  FileUp,
+  Globe,
+  Loader2,
+  MapPin,
+  RotateCcw,
+  Thermometer,
+  Zap,
+} from "lucide-react";
+import { api } from "../api/client";
+import { EChartBox } from "../components/EChartBox";
+import type { ProfilePreviewResponse, ProjectConfig, WeatherFetchResponse } from "../types/mg";
+
+interface SiteResourceStudioProps {
+  config: ProjectConfig;
+  onChange: (next: ProjectConfig) => void;
+  onNotify: (msg: string) => void;
+}
+
+const SITE_PRESETS = [
+  { id: "jhb", name: "南非约翰内斯堡", lat: -26.204, lon: 28.047, tz: "Africa/Johannesburg" },
+  { id: "hainan", name: "海南海岛", lat: 19.2, lon: 110.48, tz: "Asia/Shanghai" },
+  { id: "shanghai", name: "上海智算", lat: 31.23, lon: 121.47, tz: "Asia/Shanghai" },
+  { id: "riyadh", name: "沙特利雅得", lat: 24.714, lon: 46.675, tz: "Asia/Riyadh" },
+  { id: "munich", name: "德国慕尼黑", lat: 48.135, lon: 11.582, tz: "Europe/Berlin" },
+  { id: "texas", name: "美国德州", lat: 30.267, lon: -97.743, tz: "America/Chicago" },
+];
+
+const MONTH_START_DAYS: Record<number, string> = {
+  0: "1月",
+  31: "2月",
+  59: "3月",
+  90: "4月",
+  120: "5月",
+  151: "6月",
+  181: "7月",
+  212: "8月",
+  243: "9月",
+  273: "10月",
+  304: "11月",
+  334: "12月",
+};
+
+const DAY_AXIS = Array.from({ length: 365 }, (_, i) => i + 1);
+const HOUR_AXIS = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, "0")}h`);
+
+// Simplified Equirectangular Continent Polygons projected directly onto 720x360 canvas:
+// x = (lon + 180) * 2, y = (90 - lat) * 2
+const WORLD_CONTINENT_POLYGONS: number[][][] = [
+  // North America
+  [
+    [-168, 66], [-140, 70], [-95, 72], [-78, 63], [-55, 52], [-66, 44], [-80, 26],
+    [-88, 21], [-84, 10], [-78, 8], [-92, 14], [-105, 20], [-115, 31], [-125, 42], [-136, 57], [-162, 56],
+  ],
+  // South America
+  [
+    [-78, 9], [-62, 10], [-48, 0], [-35, -6], [-39, -18], [-53, -34], [-67, -54],
+    [-74, -52], [-72, -35], [-70, -18], [-81, -5],
+  ],
+  // Europe
+  [
+    [-9, 36], [-9, 43], [-2, 44], [2, 51], [8, 54], [6, 61], [18, 70], [32, 70],
+    [55, 68], [60, 52], [42, 43], [28, 41], [18, 40], [12, 44], [3, 42], [-5, 36],
+  ],
+  // Africa
+  [
+    [-17, 15], [-6, 35], [10, 37], [25, 32], [33, 30], [43, 12], [51, 11], [41, -2],
+    [40, -15], [34, -26], [20, -35], [15, -26], [12, -12], [9, 4], [-8, 5], [-16, 11],
+  ],
+  // Asia + Middle East + SE Asia
+  [
+    [28, 41], [42, 42], [56, 52], [65, 68], [105, 74], [145, 70], [172, 65],
+    [160, 55], [142, 46], [130, 35], [121, 31], [116, 22], [108, 16], [104, 2],
+    [98, 8], [90, 22], [78, 8], [68, 24], [56, 25], [48, 29], [36, 34],
+  ],
+  // Australia
+  [
+    [114, -22], [129, -14], [142, -11], [153, -27], [149, -38], [137, -35], [124, -34], [115, -34],
+  ],
+  // Greenland
+  [
+    [-52, 60], [-42, 82], [-20, 81], [-22, 70], [-44, 60],
+  ],
+  // Japan / Indonesia accent islands
+  [[130, 31], [136, 34], [141, 38], [144, 44], [140, 41], [134, 35]],
+];
+
+function lonLatToSvg(lon: number, lat: number): [number, number] {
+  return [(lon + 180) * 2, (90 - lat) * 2];
+}
+
+export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
+  config,
+  onChange,
+  onNotify,
+}) => {
+  const loc = config.project_meta.location;
+  const pvCfg = config.assets_candidate.pv;
+
+  const [tiltDeg, setTiltDeg] = useState<number>(() =>
+    Number(Math.min(Math.max(Math.abs(loc.lat) * 0.85, 8.0), 45.0).toFixed(1))
+  );
+  const [azimuthDeg, setAzimuthDeg] = useState<number>(() => (loc.lat < 0 ? 180 : 0));
+  const [trackingMode, setTrackingMode] = useState<"fixed" | "single_axis">("fixed");
+  const [systemLossPct, setSystemLossPct] = useState<number>(14);
+
+  const [weatherInfo, setWeatherInfo] = useState<WeatherFetchResponse | null>(null);
+  const [weatherLoading, setWeatherLoading] = useState(false);
+
+  const [preview, setPreview] = useState<ProfilePreviewResponse | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [dmapType, setDmapType] = useState<"load_kw" | "pv_pu" | "temp_c" | "wind_ms">("load_kw");
+
+  const pvUploadRef = useRef<HTMLInputElement | null>(null);
+  const loadUploadRef = useRef<HTMLInputElement | null>(null);
+
+  const patchConfig = (fn: (draft: ProjectConfig) => void) => {
+    const next: ProjectConfig = JSON.parse(JSON.stringify(config));
+    fn(next);
+    onChange(next);
+  };
+
+  // Auto-update recommended tilt/azimuth defaults when latitude hemisphere flips
+  const updateLocation = (lat: number, lon: number, tz?: string) => {
+    const clampedLat = Math.max(-75, Math.min(75, Number(lat.toFixed(3))));
+    const clampedLon = Math.max(-180, Math.min(180, Number(lon.toFixed(3))));
+    setTiltDeg(Number(Math.min(Math.max(Math.abs(clampedLat) * 0.85, 8.0), 45.0).toFixed(1)));
+    setAzimuthDeg(clampedLat < 0 ? 180 : 0);
+    patchConfig((d) => {
+      d.project_meta.location.lat = clampedLat;
+      d.project_meta.location.lon = clampedLon;
+      if (tz) d.project_meta.location.timezone = tz;
+    });
+  };
+
+  // Trigger profile preview whenever location/resource/load/outage settings change
+  const previewKey = JSON.stringify({
+    tmpl: config.project_meta.scenario_template,
+    dt: config.project_meta.timestep_h,
+    lat: loc.lat,
+    lon: loc.lon,
+    pv_path: config.loads.pv_profile_path,
+    t_path: config.loads.temp_profile_path,
+    l1_path: config.loads.tier1_critical_profile_path,
+    peak: config.loads.synthetic_peak_kw,
+    shares: config.loads.tier_shares,
+    flex_en: config.scenario_flags.enable_flex_load,
+    flex: config.loads.flex_load,
+    aidc_en: config.scenario_flags.enable_aidc_physics,
+    aidc: config.loads.aidc_params,
+    eq_h: pvCfg.annual_eq_hours_target,
+    outage: config.grid_reliability,
+  });
+
+  useEffect(() => {
+    let alive = true;
+    const timer = setTimeout(() => {
+      setPreviewLoading(true);
+      api
+        .previewProfiles(config)
+        .then((res) => {
+          if (alive) setPreview(res);
+        })
+        .catch((err) => onNotify(`资源与负荷预分析失败: ${err.message}`))
+        .finally(() => {
+          if (alive) setPreviewLoading(false);
+        });
+    }, 250);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [previewKey]);
+
+  const handleFetchWeather = async (forceRefresh = false) => {
+    setWeatherLoading(true);
+    try {
+      const res = await api.fetchWeather({
+        lat: loc.lat,
+        lon: loc.lon,
+        tilt_deg: tiltDeg,
+        azimuth_deg: azimuthDeg,
+        tracking_mode: trackingMode,
+        system_loss_pct: systemLossPct,
+        force_refresh: forceRefresh,
+      });
+      setWeatherInfo(res);
+      patchConfig((d) => {
+        d.loads.pv_profile_path = res.pv_csv_path;
+        d.loads.temp_profile_path = res.temp_csv_path;
+        d.assets_candidate.pv.annual_eq_hours_target = Math.round(res.annual_eq_hours);
+        if (res.wind_csv_path) {
+          d.assets_candidate.wind = d.assets_candidate.wind ?? {
+            allow_sizing: false,
+            unit_rated_kw: 2000,
+            min_units: 0,
+            max_units: 0,
+            fixed_units: null,
+            hub_height_m: 90,
+            cut_in_ms: 3.0,
+            rated_ms: 11.5,
+            cut_out_ms: 25.0,
+            mean_wind_ms: 6.8,
+            capex_per_kw: 1150,
+            om_pct_capex: 0.025,
+            is_grid_forming_wind: false,
+            wind_profile_path: null,
+          };
+          d.assets_candidate.wind.wind_profile_path = res.wind_csv_path;
+          if (res.wind_mean_50m_ms != null) {
+            d.assets_candidate.wind.mean_wind_ms = Number(res.wind_mean_50m_ms.toFixed(2));
+          }
+        }
+      });
+      onNotify(
+        `已绑定 ${res.source} 8760h 光/风/温气象 · PV等效 ${res.annual_eq_hours}h · 50m均风 ${res.wind_mean_50m_ms ?? "-"} m/s`
+      );
+    } catch (e: any) {
+      onNotify(`拉取气象失败: ${e.message}`);
+    } finally {
+      setWeatherLoading(false);
+    }
+  };
+
+  const handleClearCustomWeather = () => {
+    setWeatherInfo(null);
+    patchConfig((d) => {
+      d.loads.pv_profile_path = null;
+      d.loads.temp_profile_path = null;
+      if (d.assets_candidate.wind) d.assets_candidate.wind.wind_profile_path = null;
+    });
+    onNotify("已清除实测气象文件，恢复物理合成曲线");
+  };
+
+  const handleUploadCsv = async (kind: "load_t1" | "pv", file?: File) => {
+    if (!file) return;
+    try {
+      const res = await api.uploadProfile(kind, file);
+      patchConfig((d) => {
+        if (kind === "pv") d.loads.pv_profile_path = res.path;
+        else d.loads.tier1_critical_profile_path = res.path;
+      });
+      onNotify(`已上传 ${file.name} (${res.n_rows} 点)`);
+    } catch (e: any) {
+      onNotify(`CSV 上传失败: ${e.message}`);
+    }
+  };
+
+  const handleMapClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const xPct = (e.clientX - rect.left) / rect.width;
+    const yPct = (e.clientY - rect.top) / rect.height;
+    const lon = xPct * 360 - 180;
+    const lat = 90 - yPct * 180;
+    updateLocation(lat, lon);
+  };
+
+  // DMap ECharts Heatmap Option
+  const dmapOption = useMemo(() => {
+    if (!preview) return {};
+    const pts = preview.dmap[dmapType] || [];
+    const vals = pts.map((p) => p[2]);
+    const minV = vals.length ? Math.min(...vals) : 0;
+    const maxV = vals.length ? Math.max(...vals) : 1;
+
+    const palette =
+      dmapType === "load_kw"
+        ? ["#EFF6FF", "#93C5FD", "#3B82F6", "#1D4ED8", "#0F2E4D"]
+        : dmapType === "pv_pu"
+        ? ["#F8FAFC", "#FEF08A", "#FBBF24", "#EA580C", "#9A3412"]
+        : dmapType === "wind_ms"
+        ? ["#F0FDFA", "#99F6E4", "#2DD4BF", "#0D9488", "#115E59"]
+        : ["#E0F2FE", "#BAE6FD", "#FDE68A", "#FB923C", "#DC2626"];
+
+    const titleMap = {
+      load_kw: "全年 365×24h 电力负荷数据地图 (kW)",
+      pv_pu: "全年 365×24h 光伏单位出力数据地图 (p.u.)",
+      temp_c: "全年 365×24h 环境温度数据地图 (°C)",
+      wind_ms: "全年 365×24h 50m 高度参考风速数据地图 (m/s)",
+    };
+
+    return {
+      backgroundColor: "#FFFFFF",
+      animation: false,
+      title: {
+        text: titleMap[dmapType],
+        left: 10,
+        top: 6,
+        textStyle: { fontSize: 12, fontWeight: "bold", color: "#0F2E4D" },
+      },
+      tooltip: {
+        position: "top",
+        formatter: (p: any) => {
+          const [dIdx, hIdx, val] = p.value;
+          const unit = dmapType === "load_kw" ? "kW" : dmapType === "pv_pu" ? "p.u." : dmapType === "wind_ms" ? "m/s" : "°C";
+          return `第 ${dIdx + 1} 天 · ${String(hIdx).padStart(2, "0")}:00<br/><b>${val} ${unit}</b>`;
+        },
+      },
+      grid: { left: 46, right: 78, top: 38, bottom: 28 },
+      xAxis: {
+        type: "category",
+        data: DAY_AXIS,
+        axisLine: { lineStyle: { color: "#CBD5E1" } },
+        axisTick: { show: false },
+        axisLabel: {
+          color: "#64748B",
+          fontSize: 10,
+          interval: 0,
+          formatter: (_v: string, idx: number) => MONTH_START_DAYS[idx] || "",
+        },
+      },
+      yAxis: {
+        type: "category",
+        data: HOUR_AXIS,
+        axisLine: { lineStyle: { color: "#CBD5E1" } },
+        axisLabel: { color: "#64748B", fontSize: 10, interval: 3 },
+      },
+      visualMap: {
+        min: Number(minV.toFixed(2)),
+        max: maxV <= minV ? minV + 1 : Number(maxV.toFixed(2)),
+        calculable: true,
+        orient: "vertical",
+        right: 8,
+        top: "center",
+        itemHeight: 160,
+        textStyle: { color: "#475569", fontSize: 10 },
+        inRange: { color: palette },
+      },
+      series: [
+        {
+          type: "heatmap",
+          data: pts,
+          progressive: 0,
+        },
+      ],
+    };
+  }, [preview, dmapType]);
+
+  // Monthly Peak/Mean Load + Solar PV Potential Chart
+  const monthlyChartOption = useMemo(() => {
+    if (!preview) return {};
+    const mRows = preview.monthly;
+    return {
+      backgroundColor: "#FFFFFF",
+      tooltip: { trigger: "axis" },
+      legend: {
+        data: ["月峰值负荷 (kW)", "月平均负荷 (kW)", "光伏月等效小时 (h)"],
+        textStyle: { color: "#475569", fontSize: 11 },
+      },
+      grid: { left: 54, right: 48, top: 36, bottom: 28 },
+      xAxis: {
+        type: "category",
+        data: mRows.map((r) => `${r.month}月`),
+        axisLine: { lineStyle: { color: "#CBD5E1" } },
+        axisLabel: { color: "#64748B", fontSize: 10 },
+      },
+      yAxis: [
+        {
+          type: "value",
+          name: "kW",
+          nameTextStyle: { color: "#64748B", fontSize: 10 },
+          splitLine: { lineStyle: { color: "#E2E8F0" } },
+          axisLabel: { color: "#64748B", fontSize: 10 },
+        },
+        {
+          type: "value",
+          name: "PV h",
+          nameTextStyle: { color: "#D97706", fontSize: 10 },
+          splitLine: { show: false },
+          axisLabel: { color: "#D97706", fontSize: 10 },
+        },
+      ],
+      series: [
+        {
+          name: "月峰值负荷 (kW)",
+          type: "bar",
+          data: mRows.map((r) => r.load_peak_kw),
+          itemStyle: { color: "#93C5FD", borderRadius: [3, 3, 0, 0] },
+        },
+        {
+          name: "月平均负荷 (kW)",
+          type: "bar",
+          data: mRows.map((r) => r.load_mean_kw),
+          itemStyle: { color: "#1565A8", borderRadius: [3, 3, 0, 0] },
+        },
+        {
+          name: "光伏月等效小时 (h)",
+          type: "line",
+          yAxisIndex: 1,
+          smooth: true,
+          symbolSize: 6,
+          data: mRows.map((r) => r.pv_eq_hours),
+          itemStyle: { color: "#F59E0B" },
+          lineStyle: { width: 2.5, color: "#F59E0B" },
+        },
+      ],
+    };
+  }, [preview]);
+
+  // Diurnal Weekday T1/T2/T3 Stacked vs Weekend Total + PV Mean
+  const diurnalOption = useMemo(() => {
+    if (!preview) return {};
+    const d = preview.diurnal;
+    return {
+      backgroundColor: "#FFFFFF",
+      tooltip: { trigger: "axis" },
+      legend: {
+        data: ["工作日 T1", "工作日 T2", "工作日 T3", "周末总负荷", "平均光伏(p.u.)"],
+        textStyle: { color: "#475569", fontSize: 11 },
+      },
+      grid: { left: 54, right: 48, top: 36, bottom: 28 },
+      xAxis: {
+        type: "category",
+        data: d.hours.map((h) => `${String(h).padStart(2, "0")}:00`),
+        axisLine: { lineStyle: { color: "#CBD5E1" } },
+        axisLabel: { color: "#64748B", fontSize: 10, interval: 2 },
+      },
+      yAxis: [
+        {
+          type: "value",
+          name: "kW",
+          nameTextStyle: { color: "#64748B", fontSize: 10 },
+          splitLine: { lineStyle: { color: "#E2E8F0" } },
+          axisLabel: { color: "#64748B", fontSize: 10 },
+        },
+        {
+          type: "value",
+          name: "p.u.",
+          min: 0,
+          max: 1,
+          nameTextStyle: { color: "#D97706", fontSize: 10 },
+          splitLine: { show: false },
+          axisLabel: { color: "#D97706", fontSize: 10 },
+        },
+      ],
+      series: [
+        {
+          name: "工作日 T1",
+          type: "line",
+          stack: "wkday",
+          symbol: "none",
+          areaStyle: { opacity: 0.65 },
+          data: d.weekday_t1,
+          itemStyle: { color: "#1565A8" },
+        },
+        {
+          name: "工作日 T2",
+          type: "line",
+          stack: "wkday",
+          symbol: "none",
+          areaStyle: { opacity: 0.55 },
+          data: d.weekday_t2,
+          itemStyle: { color: "#38BDF8" },
+        },
+        {
+          name: "工作日 T3",
+          type: "line",
+          stack: "wkday",
+          symbol: "none",
+          areaStyle: { opacity: 0.45 },
+          data: d.weekday_t3,
+          itemStyle: { color: "#94A3B8" },
+        },
+        {
+          name: "周末总负荷",
+          type: "line",
+          symbol: "none",
+          lineStyle: { width: 2, type: "dashed", color: "#0F172A" },
+          data: d.weekend_total,
+          itemStyle: { color: "#0F172A" },
+        },
+        {
+          name: "平均光伏(p.u.)",
+          type: "line",
+          yAxisIndex: 1,
+          smooth: true,
+          symbol: "none",
+          lineStyle: { width: 2, type: "dotted", color: "#F59E0B" },
+          data: d.pv_pu_mean,
+          itemStyle: { color: "#F59E0B" },
+        },
+      ],
+    };
+  }, [preview]);
+
+  const [pinX, pinY] = lonLatToSvg(loc.lon, loc.lat);
+  const k = preview?.kpis;
+  const hasRealWeather = Boolean(config.loads.pv_profile_path);
+
+  return (
+    <div className="space-y-4">
+      {/* Top 12-Col Site & Map Workspace */}
+      <div className="grid grid-cols-12 gap-4 items-stretch">
+        {/* Left 5 Cols: Site Coordinates & Satellite Weather Fetcher */}
+        <div className="col-span-12 xl:col-span-5 rounded-xl border border-[#DCE4EE] bg-white shadow-sm overflow-hidden flex flex-col">
+          <div className="px-4 py-2.5 border-b border-[#DCE4EE] bg-[#F8FAFC] flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-bold text-[#0F2E4D]">
+              <Globe className="w-4 h-4 text-[#1565A8]" />
+              <span>项目选址与全球卫星气象资源</span>
+            </div>
+            {weatherInfo ? (
+              <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded bg-emerald-50 text-[#0D9468] border border-emerald-200">
+                {weatherInfo.source} {weatherInfo.cached ? "(缓存)" : ""}
+              </span>
+            ) : hasRealWeather ? (
+              <span className="text-[10.5px] font-semibold px-2 py-0.5 rounded bg-sky-50 text-[#1565A8] border border-sky-200">
+                已挂载实测 CSV
+              </span>
+            ) : (
+              <span className="text-[10.5px] font-medium px-2 py-0.5 rounded bg-slate-100 text-slate-600">
+                物理合成气象
+              </span>
+            )}
+          </div>
+
+          <div className="p-4 space-y-3 text-xs flex-1">
+            {/* Global Quick Presets */}
+            <div>
+              <div className="text-[11px] font-semibold text-slate-500 mb-1.5">典型工程站点快速定位</div>
+              <div className="flex flex-wrap gap-1.5">
+                {SITE_PRESETS.map((p) => {
+                  const active =
+                    Math.abs(loc.lat - p.lat) < 0.15 && Math.abs(loc.lon - p.lon) < 0.15;
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      data-testid={`preset-site-${p.id}`}
+                      onClick={() => updateLocation(p.lat, p.lon, p.tz)}
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition ${
+                        active
+                          ? "bg-[#1565A8] border-[#1565A8] text-white shadow-sm"
+                          : "bg-[#F8FAFC] border-slate-200 text-slate-700 hover:bg-sky-50"
+                      }`}
+                    >
+                      <MapPin className="w-3 h-3" />
+                      {p.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Coordinate Inputs */}
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">纬度 Lat (°)</label>
+                <input
+                  type="number"
+                  step={0.01}
+                  value={loc.lat}
+                  onChange={(e) => updateLocation(Number(e.target.value) || 0, loc.lon)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">经度 Lon (°)</label>
+                <input
+                  type="number"
+                  step={0.01}
+                  value={loc.lon}
+                  onChange={(e) => updateLocation(loc.lat, Number(e.target.value) || 0)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">时区 Timezone</label>
+                <input
+                  type="text"
+                  value={loc.timezone}
+                  onChange={(e) =>
+                    patchConfig((d) => {
+                      d.project_meta.location.timezone = e.target.value;
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 font-mono text-slate-900"
+                />
+              </div>
+            </div>
+
+            {/* Array Geometry */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">跟踪方式</label>
+                <select
+                  value={trackingMode}
+                  onChange={(e) => setTrackingMode(e.target.value as "fixed" | "single_axis")}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-slate-900"
+                >
+                  <option value="fixed">固定倾角</option>
+                  <option value="single_axis">单轴跟踪</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">倾角 Tilt (°)</label>
+                <input
+                  type="number"
+                  step={0.5}
+                  disabled={trackingMode === "single_axis"}
+                  value={tiltDeg}
+                  onChange={(e) => setTiltDeg(Number(e.target.value) || 0)}
+                  className="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-slate-900 disabled:bg-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">方位 Azimuth (°)</label>
+                <input
+                  type="number"
+                  step={5}
+                  disabled={trackingMode === "single_axis"}
+                  value={azimuthDeg}
+                  onChange={(e) => setAzimuthDeg(Number(e.target.value) || 0)}
+                  className="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-slate-900 disabled:bg-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-500 mb-1">系统损耗 (%)</label>
+                <input
+                  type="number"
+                  step={0.5}
+                  value={systemLossPct}
+                  onChange={(e) => setSystemLossPct(Number(e.target.value) || 14)}
+                  className="w-full rounded-lg border border-slate-300 px-2 py-1.5 font-mono text-slate-900"
+                />
+              </div>
+            </div>
+
+            {/* Primary Action Buttons */}
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <button
+                type="button"
+                data-testid="fetch-weather-btn"
+                disabled={weatherLoading}
+                onClick={() => handleFetchWeather(false)}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0D9468] hover:bg-[#0B7D58] disabled:opacity-60 px-3.5 py-2 text-xs font-semibold text-white shadow-sm transition"
+              >
+                {weatherLoading ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CloudSun className="w-3.5 h-3.5" />
+                )}
+                <span>{weatherLoading ? "正在请求卫星气象..." : "在线拉取真实气象 (PVGIS / NASA POWER)"}</span>
+              </button>
+
+              {(config.loads.pv_profile_path || config.loads.temp_profile_path) && (
+                <button
+                  type="button"
+                  onClick={handleClearCustomWeather}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 px-2.5 py-2 text-[11px] font-medium text-slate-700"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  清除实测气象(恢复合成)
+                </button>
+              )}
+            </div>
+
+            {/* Weather Fetch Summary or Fallback Notice */}
+            {weatherInfo && (
+              <div
+                data-testid="weather-source-banner"
+                className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11px] text-emerald-900 flex flex-wrap items-center justify-between gap-2"
+              >
+                <span>
+                  源: <b>{weatherInfo.source}</b> · 年斜面辐照 <b>{weatherInfo.annual_poa_kwh_m2} kWh/m²</b>
+                </span>
+                <span className="font-mono">
+                  日均 {weatherInfo.avg_daily_poa_kwh_m2} kWh/m²/d · 等效 {weatherInfo.annual_eq_hours} h · 50m均风 {weatherInfo.wind_mean_50m_ms ?? "-"} m/s
+                </span>
+              </div>
+            )}
+
+            {/* Quick Custom CSV Upload Strip */}
+            <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <span className="text-slate-500">或直接导入现场 8760h / 35040点实测 CSV:</span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => loadUploadRef.current?.click()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 font-medium"
+                >
+                  <FileUp className="w-3 h-3 text-[#1565A8]" /> 上传 Load T1 CSV
+                </button>
+                <input
+                  ref={loadUploadRef}
+                  type="file"
+                  accept=".csv"
+                  className="hidden"
+                  onChange={(e) => handleUploadCsv("load_t1", e.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  onClick={() => pvUploadRef.current?.click()}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-[#F8FAFC] hover:bg-slate-100 text-slate-700 font-medium"
+                >
+                  <FileUp className="w-3 h-3 text-amber-600" /> 上传 PV p.u. CSV
+                </button>
+                <input
+                  ref={pvUploadRef}
+                  type="file"
+                  accept=".csv"
+                  className="hidden"
+                  onChange={(e) => handleUploadCsv("pv", e.target.files?.[0])}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right 7 Cols: Interactive Equirectangular World Coordinate Picker */}
+        <div className="col-span-12 xl:col-span-7 rounded-xl border border-[#DCE4EE] bg-white shadow-sm overflow-hidden flex flex-col">
+          <div className="px-4 py-2.5 border-b border-[#DCE4EE] bg-[#F8FAFC] flex items-center justify-between text-xs">
+            <div className="flex items-center gap-2 font-bold text-[#0F2E4D]">
+              <Crosshair className="w-4 h-4 text-[#1565A8]" />
+              <span>全球经纬度交互选址地图 (点击任意位置落点)</span>
+            </div>
+            <span className="font-mono text-[11px] text-slate-600">
+              Lat {loc.lat.toFixed(3)}° · Lon {loc.lon.toFixed(3)}°
+            </span>
+          </div>
+
+          <div className="p-3 bg-[#F8FAFC] flex-1 flex items-center justify-center">
+            <svg
+              viewBox="0 0 720 360"
+              onClick={handleMapClick}
+              className="w-full h-auto max-h-[295px] rounded-lg border border-[#DCE4EE] bg-[#EEF5FC] cursor-crosshair select-none"
+            >
+              {/* 30 deg Graticule */}
+              {[-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150].map((lon) => {
+                const [x] = lonLatToSvg(lon, 0);
+                return (
+                  <line
+                    key={`lon-${lon}`}
+                    x1={x}
+                    y1={0}
+                    x2={x}
+                    y2={360}
+                    stroke="#D6E4F2"
+                    strokeWidth={lon === 0 ? 1.2 : 0.7}
+                  />
+                );
+              })}
+              {[-60, -30, 0, 30, 60].map((lat) => {
+                const [, y] = lonLatToSvg(0, lat);
+                return (
+                  <line
+                    key={`lat-${lat}`}
+                    x1={0}
+                    y1={y}
+                    x2={720}
+                    y2={y}
+                    stroke={lat === 0 ? "#93C5FD" : "#D6E4F2"}
+                    strokeDasharray={lat === 0 ? "5 4" : undefined}
+                    strokeWidth={lat === 0 ? 1.2 : 0.7}
+                  />
+                );
+              })}
+              {/* Tropics +/-23.5 deg */}
+              {[-23.5, 23.5].map((lat) => {
+                const [, y] = lonLatToSvg(0, lat);
+                return (
+                  <line
+                    key={`tr-${lat}`}
+                    x1={0}
+                    y1={y}
+                    x2={720}
+                    y2={y}
+                    stroke="#FDE68A"
+                    strokeDasharray="3 4"
+                    strokeWidth={1}
+                  />
+                );
+              })}
+
+              {/* Continent Polygons */}
+              {WORLD_CONTINENT_POLYGONS.map((poly, idx) => {
+                const pts = poly
+                  .map(([lon, lat]) => {
+                    const [px, py] = lonLatToSvg(lon, lat);
+                    return `${px},${py}`;
+                  })
+                  .join(" ");
+                return (
+                  <polygon
+                    key={idx}
+                    points={pts}
+                    fill="#DCE7D8"
+                    stroke="#9FB59B"
+                    strokeWidth={1}
+                  />
+                );
+              })}
+
+              {/* Preset Pins */}
+              {SITE_PRESETS.map((p) => {
+                const [px, py] = lonLatToSvg(p.lon, p.lat);
+                return (
+                  <g key={p.id}>
+                    <circle cx={px} cy={py} r={3.5} fill="#1565A8" opacity={0.75} />
+                    <text
+                      x={px + 6}
+                      y={py + 3}
+                      fontSize={9}
+                      fill="#1E3A5F"
+                      fontWeight={600}
+                      style={{ pointerEvents: "none" }}
+                    >
+                      {p.name}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {/* Active Target Crosshair */}
+              <g style={{ pointerEvents: "none" }}>
+                <line x1={pinX} y1={0} x2={pinX} y2={360} stroke="#0D9468" strokeOpacity={0.35} strokeDasharray="3 3" />
+                <line x1={0} y1={pinY} x2={720} y2={pinY} stroke="#0D9468" strokeOpacity={0.35} strokeDasharray="3 3" />
+                <circle cx={pinX} cy={pinY} r={10} fill="#0D9468" fillOpacity={0.18} stroke="#0D9468" strokeWidth={1.5} />
+                <circle cx={pinX} cy={pinY} r={4} fill="#DC2626" stroke="#FFFFFF" strokeWidth={1.5} />
+              </g>
+            </svg>
+          </div>
+        </div>
+      </div>
+
+      {/* 5-Card Resource & Load KPI Strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+        <ResourceKpiCard
+          title="年总用电量 & 负荷率"
+          value={k ? `${k.annual_load_mwh.toLocaleString()} MWh` : "-"}
+          sub={k ? `负荷率 LF ${k.load_factor_pct}%${k.flex_annual_mwh > 0 ? ` (含柔荷 ${k.flex_annual_mwh} MWh)` : ""}` : "计算中..."}
+          accent="text-[#1565A8]"
+          border="border-t-[#1565A8]"
+        />
+        <ResourceKpiCard
+          title="负荷峰值 / 均值"
+          value={k ? `${k.peak_load_kw.toLocaleString()} kW` : "-"}
+          sub={k ? `均值 ${k.mean_load_kw.toLocaleString()} kW · 谷值 ${k.min_load_kw.toLocaleString()} kW` : "-"}
+          accent="text-[#0F2E4D]"
+          border="border-t-slate-600"
+        />
+        <ResourceKpiCard
+          title="光风资源 (PV / 50m风速)"
+          value={k ? `${k.pv_annual_eq_hours.toLocaleString()}h · ${k.wind_mean_ms ?? "-"}m/s` : "-"}
+          sub={weatherInfo ? `${weatherInfo.source}` : k?.has_custom_pv_csv ? "实测气象 CSV 已加载" : "物理合成光风曲线"}
+          accent="text-amber-700"
+          border="border-t-amber-500"
+        />
+        <ResourceKpiCard
+          title={config.scenario_flags.enable_aidc_physics ? "气温区间 & 动态 PUE" : "场地环境温度范围"}
+          value={k ? `${k.temp_mean_c}°C (${k.temp_min_c}~${k.temp_max_c}°C)` : "-"}
+          sub={
+            config.scenario_flags.enable_aidc_physics && k
+              ? `动态 PUE 均值 ${k.pue_mean} · 峰值 ${k.pue_max}`
+              : "用于热衰与电池日历老化"
+          }
+          accent="text-cyan-700"
+          border="border-t-cyan-600"
+          icon={<Thermometer className="w-3.5 h-3.5 text-cyan-600" />}
+        />
+        <ResourceKpiCard
+          title="电网停电可靠性基线"
+          value={k ? `${k.outage_events_count} 次/年` : "-"}
+          sub={k ? `全年累计停电 ${k.outage_total_hours} h (${config.grid_reliability.outage_mode})` : "-"}
+          accent="text-rose-700"
+          border="border-t-rose-500"
+          icon={<Zap className="w-3.5 h-3.5 text-rose-500" />}
+        />
+      </div>
+
+      {/* Full-Year 365x24h HOMER Data Map (Pre-Simulation) */}
+      <div className="rounded-xl border border-[#DCE4EE] bg-white p-4 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2 text-xs">
+          <div>
+            <span className="font-bold text-[#0F2E4D]">仿真前全年 365×24h 资源与负荷数据地图 (HOMER DMap)</span>
+            <span className="ml-2 text-[11px] text-slate-500">横轴 1~365 天 · 纵轴 00~23 时，一眼识别昼夜峰谷与季节性错配</span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                ["load_kw", "总负荷 (kW)"],
+                ["pv_pu", "光伏出力 (p.u.)"],
+                ["wind_ms", "风速 (50m m/s)"],
+                ["temp_c", "环境温度 (°C)"],
+              ] as const
+            ).map(([key, lbl]) => (
+              <button
+                key={key}
+                type="button"
+                data-testid={`preview-dmap-${key}`}
+                onClick={() => setDmapType(key)}
+                className={`px-3 py-1 rounded-md font-medium transition ${
+                  dmapType === key
+                    ? "bg-[#1565A8] text-white shadow-sm"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                {lbl}
+              </button>
+            ))}
+            {previewLoading && <span className="text-[#1565A8] font-medium ml-1">刷新中...</span>}
+          </div>
+        </div>
+        <EChartBox option={dmapOption} height={300} />
+      </div>
+
+      {/* Bottom Split: Monthly Summary + Weekday vs Weekend Diurnal Curve */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-6 rounded-xl border border-[#DCE4EE] bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-xs font-bold text-[#0F2E4D]">1~12 月负荷峰值/均值与光伏月度发电潜力</h3>
+            <span className="text-[11px] text-slate-500">季节性供需剪刀差预判</span>
+          </div>
+          <EChartBox option={monthlyChartOption} height={290} />
+        </div>
+        <div className="lg:col-span-6 rounded-xl border border-[#DCE4EE] bg-white p-4 shadow-sm">
+          <div className="flex items-center justify-between mb-2">
+            <h3 className="text-xs font-bold text-[#0F2E4D]">工作日 vs 周末 24h 典型负荷日型曲线 (含分级负荷与光伏曲线)</h3>
+            <span className="text-[11px] text-slate-500">日内削峰与微网调峰空间</span>
+          </div>
+          <EChartBox option={diurnalOption} height={290} />
+        </div>
+      </div>
+    </div>
+  );
+};
+
+const ResourceKpiCard: React.FC<{
+  title: string;
+  value: string;
+  sub: string;
+  border: string;
+  accent: string;
+  icon?: React.ReactNode;
+}> = ({ title, value, sub, border, accent, icon }) => (
+  <div className={`rounded-xl border border-[#DCE4EE] border-t-4 ${border} bg-white p-3.5 shadow-sm`}>
+    <div className="flex items-center justify-between text-[11px] font-medium text-slate-500">
+      <span>{title}</span>
+      {icon}
+    </div>
+    <div className={`text-base font-bold font-mono tabular-nums mt-1 ${accent}`}>{value}</div>
+    <div className="text-[11px] text-slate-500 mt-0.5 truncate" title={sub}>
+      {sub}
+    </div>
+  </div>
+);
