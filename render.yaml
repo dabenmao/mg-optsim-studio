@@ -2,8 +2,9 @@ services:
   - type: web
     name: mg-optsim-studio
     runtime: docker
+    region: singapore
+    plan: free
     dockerfilePath: ./Dockerfile
-    plan: standard
     healthCheckPath: /api/health
     autoDeploy: true
     envVars:
