@@ -1,7 +1,9 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   BatteryCharging,
   BookOpen,
+  Check,
+  ChevronDown,
   Cpu,
   DollarSign,
   Droplets,
@@ -10,11 +12,13 @@ import {
   Fuel,
   Globe,
   Plus,
+  Search,
   Settings,
   ShieldAlert,
   Sun,
   Trash2,
   Wind,
+  X,
   Zap,
 } from "lucide-react";
 import { api } from "../api/client";
@@ -114,10 +118,25 @@ const DEFAULT_HYDROGEN = {
 export const TopologyStudio: React.FC<TopologyStudioProps> = ({ config, onChange, onOpenSite }) => {
   const [selected, setSelected] = useState<SchematicNodeKey>("bess");
   const [lib, setLib] = useState<LibraryCatalogResponse | null>(null);
+  const [bessDropOpen, setBessDropOpen] = useState(false);
+  const [bessSearch, setBessSearch] = useState("");
+  const [bessVendorFilter, setBessVendorFilter] = useState("ALL");
+  const bessDropRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     api.getLibrary().then(setLib).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (!bessDropOpen) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (bessDropRef.current && !bessDropRef.current.contains(e.target as Node)) {
+        setBessDropOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => document.removeEventListener("mousedown", onDocDown);
+  }, [bessDropOpen]);
 
   const flags = config.scenario_flags;
   const pv = config.assets_candidate.pv;
@@ -163,7 +182,9 @@ export const TopologyStudio: React.FC<TopologyStudioProps> = ({ config, onChange
     {
       id: "bess",
       label: "储能与构网 PCS",
-      sub: (bess.discrete_module_kwh ?? 0) > 0
+      sub: (bess.discrete_modules?.length ?? 0) > 1
+        ? `${bess.discrete_modules!.length}种箱型混选`
+        : (bess.discrete_module_kwh ?? 0) > 0
         ? `${((bess.discrete_module_kwh ?? 0) / 1000).toFixed(2)}MWh×N`
         : `≤${(bess.e_max_kwh / 1000).toFixed(1)} MWh`,
       icon: BatteryCharging,
@@ -437,50 +458,251 @@ export const TopologyStudio: React.FC<TopologyStudioProps> = ({ config, onChange
                 </span>
               </div>
 
-              {lib?.bess && (
-                <div className="rounded-lg border border-slate-200 bg-[#F8FAFC] p-2.5 space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px]">
-                    <span className="flex items-center gap-1.5 font-bold text-[#0F2E4D]">
-                      <BookOpen className="w-3.5 h-3.5 text-[#0D9468]" />
-                      标准商用储能集装箱库 (BESS Container Library · 一键带入离散整数寻优)
-                    </span>
+              {lib?.bess && (() => {
+                const selectedMods = bess.discrete_modules ?? [];
+                const activeIds = new Set<string>(selectedMods.map((m) => m.id));
+                if (activeIds.size === 0 && (bess.discrete_module_kwh ?? 0) > 0) {
+                  const matched = lib.bess.find(
+                    (it) =>
+                      it.specs.discrete_module_kwh === bess.discrete_module_kwh &&
+                      it.specs.discrete_module_pcs_kw === bess.discrete_module_pcs_kw
+                  );
+                  if (matched) activeIds.add(matched.id);
+                }
+
+                const vendorTabs = [
+                  "ALL",
+                  "欣旺达 Sunwoda",
+                  "阳光电源 Sungrow",
+                  "宁德时代 CATL",
+                  "比亚迪 BYD",
+                  "Tesla 特斯拉",
+                  "华为数字能源 Huawei",
+                  "Fluence",
+                ];
+
+                const filteredBess = lib.bess.filter((it) => {
+                  if (bessVendorFilter === "OTHER") {
+                    if (vendorTabs.slice(1).includes(it.vendor)) return false;
+                  } else if (bessVendorFilter !== "ALL" && it.vendor !== bessVendorFilter) {
+                    return false;
+                  }
+                  const q = bessSearch.trim().toLowerCase();
+                  if (q) {
+                    const hay = `${it.name} ${it.vendor} ${it.tag} ${(it.certifications ?? []).join(" ")}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                  }
+                  return true;
+                });
+
+                const syncSelectedModules = (nextIds: Set<string>) => {
+                  const chosenItems = lib.bess.filter((it) => nextIds.has(it.id));
+                  patch((d) => {
+                    if (chosenItems.length === 0) {
+                      d.assets_candidate.bess.discrete_modules = [];
+                      d.assets_candidate.bess.discrete_module_kwh = 0;
+                      d.assets_candidate.bess.discrete_module_pcs_kw = 0;
+                      return;
+                    }
+                    d.assets_candidate.bess.discrete_modules = chosenItems.map((it) => ({
+                      id: it.id,
+                      name: it.name,
+                      module_kwh: Number(it.specs.discrete_module_kwh),
+                      module_pcs_kw: Number(it.specs.discrete_module_pcs_kw),
+                    }));
+                    if (chosenItems.length === 1) {
+                      Object.assign(d.assets_candidate.bess, chosenItems[0].specs);
+                    } else {
+                      d.assets_candidate.bess.discrete_module_kwh = 0;
+                      d.assets_candidate.bess.discrete_module_pcs_kw = 0;
+                      const avg = (k: string, defVal: number) =>
+                        chosenItems.reduce((s, it) => s + Number(it.specs[k] ?? defVal), 0) / chosenItems.length;
+                      d.assets_candidate.bess.capex_energy_per_kwh = Number(avg("capex_energy_per_kwh", 140).toFixed(1));
+                      d.assets_candidate.bess.capex_pcs_per_kw = Number(avg("capex_pcs_per_kw", 70).toFixed(1));
+                      d.assets_candidate.bess.eta_ch = Number(avg("eta_ch", 0.945).toFixed(4));
+                      d.assets_candidate.bess.eta_dis = Number(avg("eta_dis", 0.945).toFixed(4));
+                      d.assets_candidate.bess.wear_cost_per_kwh = Number(avg("wear_cost_per_kwh", 0.015).toFixed(4));
+                      d.assets_candidate.bess.cycle_fade_alpha = Number(avg("cycle_fade_alpha", 5.8e-5).toExponential(4));
+                      const cMins = chosenItems.map((it) => Number(it.specs.c_rate_bounds?.[0] ?? 0.25));
+                      const cMaxs = chosenItems.map((it) => Number(it.specs.c_rate_bounds?.[1] ?? 0.55));
+                      d.assets_candidate.bess.c_rate_bounds = [Math.min(...cMins), Math.max(...cMaxs)];
+                    }
+                  });
+                };
+
+                const toggleBessModel = (id: string) => {
+                  const next = new Set(activeIds);
+                  if (next.has(id)) next.delete(id);
+                  else next.add(id);
+                  syncSelectedModules(next);
+                };
+
+                const chosenModels = lib.bess.filter((it) => activeIds.has(it.id));
+
+                return (
+                  <div ref={bessDropRef} className="relative rounded-lg border border-slate-200 bg-[#F8FAFC] p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span className="flex items-center gap-1.5 font-bold text-[#0F2E4D]">
+                        <BookOpen className="w-3.5 h-3.5 text-[#0D9468]" />
+                        标准商用储能集装箱库 (IEC 62619 / UL 9540 · 支持多箱型联合离散寻优)
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="bess-library-clear"
+                        onClick={() => syncSelectedModules(new Set())}
+                        className="text-[10.5px] px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                      >
+                        切回连续寻优
+                      </button>
+                    </div>
+
+                    {/* Multi-Select Dropdown Trigger */}
                     <button
                       type="button"
-                      onClick={() =>
-                        patch((d) => {
-                          d.assets_candidate.bess.discrete_module_kwh = 0;
-                          d.assets_candidate.bess.discrete_module_pcs_kw = 0;
-                        })
-                      }
-                      className="text-[10.5px] px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-600 hover:bg-slate-100"
+                      data-testid="bess-library-dropdown-trigger"
+                      onClick={() => setBessDropOpen((o) => !o)}
+                      className="w-full flex items-center justify-between gap-2 rounded-lg border border-emerald-300 bg-white hover:border-emerald-500 px-3 py-2 text-left text-xs shadow-sm transition"
                     >
-                      切回连续寻优
+                      <span className="truncate font-medium text-slate-800">
+                        {chosenModels.length === 0
+                          ? `点击选择储能集装箱/一体柜组合 (已收录 ${lib.bess.length} 款 IEC/UL 认证产品，支持多选)...`
+                          : chosenModels.length === 1
+                          ? `已选 1 款: ${chosenModels[0].name}`
+                          : `已多选 ${chosenModels.length} 款箱型联合离散寻优 (MILP 自动配比最优台数)`}
+                      </span>
+                      <span className="inline-flex items-center gap-1.5 shrink-0">
+                        {chosenModels.length > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-mono text-[10px] font-bold">
+                            {chosenModels.length}
+                          </span>
+                        )}
+                        <ChevronDown className={`w-4 h-4 text-slate-500 transition-transform ${bessDropOpen ? "rotate-180" : ""}`} />
+                      </span>
                     </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {lib.bess.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        data-testid={`lib-bess-${item.id}`}
-                        onClick={() =>
-                          patch((d) => {
-                            Object.assign(d.assets_candidate.bess, item.specs);
-                          })
-                        }
-                        className={`px-2.5 py-1 rounded border text-[11px] font-medium transition ${
-                          bess.discrete_module_kwh === item.specs.discrete_module_kwh && item.specs.discrete_module_kwh > 0
-                            ? "bg-emerald-600 border-emerald-600 text-white shadow-sm"
-                            : "bg-white border-emerald-200 text-slate-800 hover:bg-emerald-50"
-                        }`}
-                        title={item.tag}
+
+                    {/* Selected Removable Chips */}
+                    {chosenModels.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5" data-testid="bess-selected-chips">
+                        {chosenModels.map((it) => (
+                          <span
+                            key={it.id}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10.5px] font-medium shadow-sm"
+                          >
+                            <span>{it.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => toggleBessModel(it.id)}
+                              className="hover:text-emerald-200"
+                              title="移除该箱型"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Dropdown Popover Panel */}
+                    {bessDropOpen && (
+                      <div
+                        data-testid="bess-library-dropdown-panel"
+                        className="absolute left-0 right-0 z-30 mt-1 rounded-xl border border-emerald-200 bg-white shadow-xl p-2.5 space-y-2"
                       >
-                        {item.name}
-                      </button>
-                    ))}
+                        <div className="relative">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                          <input
+                            type="text"
+                            data-testid="bess-library-search"
+                            value={bessSearch}
+                            onChange={(e) => setBessSearch(e.target.value)}
+                            placeholder="搜索 Sunwoda / 6260 / 5015 / Sungrow / CATL / UL 9540 / IEC 62619..."
+                            className="w-full pl-8 pr-2.5 py-1.5 rounded-lg border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-emerald-500"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap gap-1 text-[10.5px]">
+                          {vendorTabs.map((v) => (
+                            <button
+                              key={v}
+                              type="button"
+                              onClick={() => setBessVendorFilter(v)}
+                              className={`px-2 py-0.5 rounded border font-medium transition ${
+                                bessVendorFilter === v
+                                  ? "bg-[#0D9468] border-[#0D9468] text-white"
+                                  : "bg-[#F8FAFC] border-slate-200 text-slate-600 hover:bg-slate-100"
+                              }`}
+                            >
+                              {v === "ALL" ? `全部(${lib.bess.length})` : v.split(" ")[0]}
+                            </button>
+                          ))}
+                          <button
+                            type="button"
+                            onClick={() => setBessVendorFilter("OTHER")}
+                            className={`px-2 py-0.5 rounded border font-medium transition ${
+                              bessVendorFilter === "OTHER"
+                                ? "bg-[#0D9468] border-[#0D9468] text-white"
+                                : "bg-[#F8FAFC] border-slate-200 text-slate-600 hover:bg-slate-100"
+                            }`}
+                          >
+                            其他IEC/UL
+                          </button>
+                        </div>
+
+                        <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 pr-1">
+                          {filteredBess.map((item) => {
+                            const checked = activeIds.has(item.id);
+                            return (
+                              <button
+                                key={item.id}
+                                type="button"
+                                data-testid={`lib-bess-${item.id}`}
+                                onClick={() => toggleBessModel(item.id)}
+                                className={`w-full text-left px-2.5 py-2 flex items-start gap-2.5 rounded-lg transition ${
+                                  checked ? "bg-emerald-50/80" : "hover:bg-slate-50"
+                                }`}
+                              >
+                                <span
+                                  className={`mt-0.5 w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+                                    checked
+                                      ? "bg-[#0D9468] border-[#0D9468] text-white"
+                                      : "bg-white border-slate-300"
+                                  }`}
+                                >
+                                  {checked && <Check className="w-3 h-3" />}
+                                </span>
+                                <div className="min-w-0 flex-1 space-y-0.5">
+                                  <div className="flex flex-wrap items-center justify-between gap-1">
+                                    <span className="text-xs font-semibold text-slate-900">{item.name}</span>
+                                    <span className="text-[10.5px] font-mono text-emerald-700 font-semibold">
+                                      ${item.specs.capex_energy_per_kwh}/kWh · ${item.specs.capex_pcs_per_kw}/kW
+                                    </span>
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-500">
+                                    <span className="font-medium text-slate-700">{item.vendor}</span>
+                                    <span>·</span>
+                                    <span>{item.tag}</span>
+                                    {(item.certifications ?? []).map((cert) => (
+                                      <span
+                                        key={cert}
+                                        className="px-1.5 py-0 rounded bg-sky-50 text-[#1565A8] border border-sky-200 font-mono text-[9.5px]"
+                                      >
+                                        {cert}
+                                      </span>
+                                    ))}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                          {filteredBess.length === 0 && (
+                            <div className="py-5 text-center text-xs text-slate-400">未找到匹配的储能型号</div>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
+                );
+              })()}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <UnitField label="电池仓容量上限" unit="kWh" val={bess.e_max_kwh} onChange={(v) => patch((d) => { d.assets_candidate.bess.e_max_kwh = v; })} />
@@ -516,7 +738,10 @@ export const TopologyStudio: React.FC<TopologyStudioProps> = ({ config, onChange
                 <UnitField label="退运换芯 SOH 阈值" unit="p.u." step={0.01} val={bess.eol_soh_threshold} onChange={(v) => patch((d) => { d.assets_candidate.bess.eol_soh_threshold = v; })} />
                 <UnitField label="吞吐磨损成本" unit={`${config.project_meta.currency}/kWh`} step={0.002} val={bess.wear_cost_per_kwh} onChange={(v) => patch((d) => { d.assets_candidate.bess.wear_cost_per_kwh = v; })} />
               </div>
-              <BessAgingCurve bess={bess} />
+              <BessAgingCurve
+                bess={bess}
+                onPatchBess={(mutator) => patch((d) => mutator(d.assets_candidate.bess))}
+              />
             </div>
           )}
 

@@ -54,6 +54,7 @@ class InstalledCapacities(BaseModel):
     wind_kw: float = 0.0
     wind_units: int = 0
     bess_modules: Optional[int] = None
+    bess_module_breakdown: Optional[List[Dict[str, Any]]] = None
     chp_kw: float = 0.0
     tes_kwhth: float = 0.0
     electrolyzer_kw: float = 0.0

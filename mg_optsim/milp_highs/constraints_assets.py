@@ -129,8 +129,23 @@ def add_asset_constraints(
         builder.add_rows(n, t_idx, v.p_wind, np.ones(n), lb=0.0, ub=0.0)
         builder.add_rows(n, t_idx, v.p_wind_curt, np.ones(n), lb=0.0, ub=0.0)
 
-    # 3. BESS discrete container coupling or continuous C-rate bounds
-    if v.bess_n_mod is not None and bess_cfg.discrete_module_kwh > 0.0:
+    # 3. BESS multi-container / discrete container coupling or continuous C-rate bounds
+    if v.bess_n_mods is not None and len(bess_cfg.discrete_modules) > 0:
+        mods = bess_cfg.discrete_modules
+        mod_cols = [int(c) for c in v.bess_n_mods]
+        builder.add_single_row(
+            [v.bess_e] + mod_cols,
+            [1.0] + [-m.module_kwh for m in mods],
+            0.0,
+            0.0,
+        )
+        builder.add_single_row(
+            [v.pcs_p] + mod_cols,
+            [1.0] + [-m.module_pcs_kw for m in mods],
+            0.0,
+            0.0,
+        )
+    elif v.bess_n_mod is not None and bess_cfg.discrete_module_kwh > 0.0:
         builder.add_single_row([v.bess_e, v.bess_n_mod], [1.0, -bess_cfg.discrete_module_kwh], 0.0, 0.0)
         if bess_cfg.discrete_module_pcs_kw > 0.0:
             builder.add_single_row([v.pcs_p, v.bess_n_mod], [1.0, -bess_cfg.discrete_module_pcs_kw], 0.0, 0.0)

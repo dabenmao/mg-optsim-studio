@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { EChartBox } from "./EChartBox";
 import type { ProjectConfig } from "../types/mg";
 
@@ -124,21 +124,119 @@ export const DieselWillansCurve: React.FC<{
 
 export const BessAgingCurve: React.FC<{
   bess: ProjectConfig["assets_candidate"]["bess"];
-}> = ({ bess }) => {
-  const alphaCyc = 5.8e-5;
+  onPatchBess?: (mutator: (b: ProjectConfig["assets_candidate"]["bess"]) => void) => void;
+}> = ({ bess, onPatchBess }) => {
+  const alphaCyc = Math.max(1e-6, bess.cycle_fade_alpha ?? 5.8e-5);
   const betaDod = 1.65;
   const eol = bess.eol_soh_threshold;
-  const cRate = Math.min(
-    bess.c_rate_bounds[1],
-    bess.p_max_kw / Math.max(bess.e_max_kwh, 1.0)
-  );
+  const rte = Math.max(0.36, bess.eta_ch * bess.eta_dis);
+
+  const cRate = useMemo(() => {
+    const mods = bess.discrete_modules ?? [];
+    if (mods.length > 0) {
+      const avg = mods.reduce((acc, m) => acc + m.module_pcs_kw / Math.max(m.module_kwh, 1.0), 0) / mods.length;
+      return Math.max(0.1, avg);
+    }
+    if ((bess.discrete_module_kwh ?? 0) > 0 && (bess.discrete_module_pcs_kw ?? 0) > 0) {
+      return Math.max(0.1, (bess.discrete_module_pcs_kw ?? 0) / Math.max(bess.discrete_module_kwh ?? 1, 1));
+    }
+    return Math.min(bess.c_rate_bounds[1], bess.p_max_kw / Math.max(bess.e_max_kwh, 1.0));
+  }, [bess.discrete_modules, bess.discrete_module_kwh, bess.discrete_module_pcs_kw, bess.c_rate_bounds, bess.p_max_kw, bess.e_max_kwh]);
+
   const cStress = Math.exp(0.18 * cRate);
-  const workDodPct = Math.max(
-    10,
-    Math.min(95, Math.round((bess.soc_layers.work_max - bess.soc_layers.backup) * 100 / 5) * 5)
-  );
   const workDod = Math.max(0.1, bess.soc_layers.work_max - bess.soc_layers.backup);
+  const workDodExactPct = Math.round(workDod * 100);
+  const workDodSnapPct = Math.max(10, Math.min(95, Math.round((workDod * 100) / 5) * 5));
   const cyclesAtWork = Math.round((1.0 - eol) / (alphaCyc * Math.pow(workDod, betaDod) * cStress));
+
+  const [dodDraft, setDodDraft] = useState<string>(String(workDodExactPct));
+  const [cycDraft, setCycDraft] = useState<string>(String(cyclesAtWork));
+  const [eolDraft, setEolDraft] = useState<string>(String(Math.round(eol * 100)));
+  const [rteDraft, setRteDraft] = useState<string>((rte * 100).toFixed(1));
+
+  useEffect(() => {
+    setDodDraft(String(workDodExactPct));
+  }, [workDodExactPct]);
+
+  useEffect(() => {
+    setCycDraft(String(cyclesAtWork));
+  }, [cyclesAtWork]);
+
+  useEffect(() => {
+    setEolDraft(String(Math.round(eol * 100)));
+  }, [eol]);
+
+  useEffect(() => {
+    setRteDraft((rte * 100).toFixed(1));
+  }, [rte]);
+
+  const computeWearCost = (augCost: number, cyc: number, dodFrac: number, rteFrac: number) => {
+    const raw = Math.max(20, augCost || 95) / Math.max(1.0, cyc * dodFrac * rteFrac);
+    return Number(Math.max(0.002, Math.min(0.25, raw)).toFixed(4));
+  };
+
+  const applyDodChange = (rawPct: number) => {
+    if (!onPatchBess || !Number.isFinite(rawPct)) return;
+    onPatchBess((b) => {
+      const sMin = b.soc_layers.min;
+      const maxAllowed = Math.max(0.15, 0.98 - (sMin + 0.02));
+      const dod = Math.max(0.10, Math.min(maxAllowed, rawPct / 100));
+      let nextBackup = b.soc_layers.backup;
+      if (nextBackup <= sMin) nextBackup = sMin + 0.02;
+      if (nextBackup + dod > 0.98) {
+        nextBackup = Math.max(sMin + 0.02, Number((0.98 - dod).toFixed(3)));
+      }
+      const nextWorkMax = Number(Math.min(1.0, nextBackup + dod).toFixed(3));
+      b.soc_layers.backup = Number(nextBackup.toFixed(3));
+      b.soc_layers.work_max = nextWorkMax;
+      if (b.soc_layers.alert < sMin) b.soc_layers.alert = sMin;
+      if (b.soc_layers.alert > 1.0) b.soc_layers.alert = 1.0;
+
+      const curAlpha = Math.max(1e-6, b.cycle_fade_alpha ?? 5.8e-5);
+      const curRte = Math.max(0.36, b.eta_ch * b.eta_dis);
+      const newCyc = (1.0 - b.eol_soh_threshold) / (curAlpha * Math.pow(dod, betaDod) * cStress);
+      b.wear_cost_per_kwh = computeWearCost(b.augmentation_cost_per_kwh, newCyc, dod, curRte);
+    });
+  };
+
+  const applyCyclesChange = (rawCycles: number) => {
+    if (!onPatchBess || !Number.isFinite(rawCycles)) return;
+    const targetCyc = Math.max(200, Math.min(50000, rawCycles));
+    onPatchBess((b) => {
+      const dod = Math.max(0.1, b.soc_layers.work_max - b.soc_layers.backup);
+      const newAlpha = (1.0 - b.eol_soh_threshold) / (targetCyc * Math.pow(dod, betaDod) * cStress);
+      b.cycle_fade_alpha = Number(Math.max(1e-6, Math.min(1e-2, newAlpha)).toExponential(4));
+      const curRte = Math.max(0.36, b.eta_ch * b.eta_dis);
+      b.wear_cost_per_kwh = computeWearCost(b.augmentation_cost_per_kwh, targetCyc, dod, curRte);
+    });
+  };
+
+  const applyEolChange = (rawEolPct: number) => {
+    if (!onPatchBess || !Number.isFinite(rawEolPct)) return;
+    const nextEol = Number((Math.max(55, Math.min(95, rawEolPct)) / 100).toFixed(3));
+    onPatchBess((b) => {
+      b.eol_soh_threshold = nextEol;
+      const dod = Math.max(0.1, b.soc_layers.work_max - b.soc_layers.backup);
+      const curAlpha = Math.max(1e-6, b.cycle_fade_alpha ?? 5.8e-5);
+      const curRte = Math.max(0.36, b.eta_ch * b.eta_dis);
+      const newCyc = (1.0 - nextEol) / (curAlpha * Math.pow(dod, betaDod) * cStress);
+      b.wear_cost_per_kwh = computeWearCost(b.augmentation_cost_per_kwh, newCyc, dod, curRte);
+    });
+  };
+
+  const applyRteChange = (rawRtePct: number) => {
+    if (!onPatchBess || !Number.isFinite(rawRtePct)) return;
+    const clampedRte = Math.max(60, Math.min(99, rawRtePct)) / 100;
+    const singleEff = Number(Math.sqrt(clampedRte).toFixed(4));
+    onPatchBess((b) => {
+      b.eta_ch = singleEff;
+      b.eta_dis = singleEff;
+      const dod = Math.max(0.1, b.soc_layers.work_max - b.soc_layers.backup);
+      const curAlpha = Math.max(1e-6, b.cycle_fade_alpha ?? 5.8e-5);
+      const newCyc = (1.0 - b.eol_soh_threshold) / (curAlpha * Math.pow(dod, betaDod) * cStress);
+      b.wear_cost_per_kwh = computeWearCost(b.augmentation_cost_per_kwh, newCyc, dod, clampedRte);
+    });
+  };
 
   const option = useMemo(() => {
     const dods = Array.from({ length: 19 }, (_, i) => (i + 2) * 5); // 10..100%
@@ -191,9 +289,9 @@ export const BessAgingCurve: React.FC<{
           markLine: {
             silent: true,
             symbol: "none",
-            label: { formatter: `当前工作 DoD ${Math.round(workDod * 100)}%`, color: "#0F2E4D", fontSize: 10 },
+            label: { formatter: `工作 DoD ${workDodExactPct}% (${cyclesAtWork.toLocaleString()}次)`, color: "#0F2E4D", fontSize: 10 },
             lineStyle: { color: "#0F2E4D", type: "dashed", width: 1.5 },
-            data: [{ xAxis: `${workDodPct}%` }],
+            data: [{ xAxis: `${workDodSnapPct}%` }],
           },
         },
         {
@@ -208,21 +306,145 @@ export const BessAgingCurve: React.FC<{
         },
       ],
     };
-  }, [eol, cStress, workDodPct, workDod]);
+  }, [alphaCyc, eol, cStress, workDodSnapPct, workDodExactPct, cyclesAtWork]);
 
   return (
-    <div className="rounded-xl border border-emerald-200 bg-[#F4FBF8] p-3 space-y-2">
+    <div className="rounded-xl border border-emerald-200 bg-[#F4FBF8] p-3 space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-        <span className="font-bold text-emerald-950">LFP 电芯 DoD 放电深度与雨流老化寿命曲线 (C-rate {cRate.toFixed(2)}C)</span>
-        <div className="flex flex-wrap gap-2 font-mono text-[10.5px]">
-          <span className="px-2 py-0.5 rounded bg-white border border-emerald-200 text-[#0D9468]">
-            工作 DoD {Math.round(workDod * 100)}% → {cyclesAtWork.toLocaleString()} 次
-          </span>
-          <span className="px-2 py-0.5 rounded bg-white border border-slate-200 text-slate-700">
-            EOL {(eol * 100).toFixed(0)}% · RTE {(bess.eta_ch * bess.eta_dis * 100).toFixed(1)}%
-          </span>
+        <span className="font-bold text-emerald-950">
+          LFP 电芯 DoD 放电深度与雨流老化寿命曲线 (C-rate {cRate.toFixed(2)}C)
+        </span>
+        <span className="text-[10.5px] font-mono text-emerald-800">
+          SOC工作区 [{(bess.soc_layers.backup * 100).toFixed(0)}% ~ {(bess.soc_layers.work_max * 100).toFixed(0)}%] · η={(bess.eta_ch * 100).toFixed(2)}%
+        </span>
+      </div>
+
+      {/* Interactive Bidirectional Coupled Parameter Controls */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+        <div className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5">
+          <label className="block text-[10px] text-slate-500 font-medium">工作 DoD (%)</label>
+          <div className="flex items-center gap-1 mt-0.5">
+            <input
+              type="number"
+              data-testid="bess-aging-dod-input"
+              min={10}
+              max={90}
+              step={1}
+              value={dodDraft}
+              disabled={!onPatchBess}
+              onChange={(e) => {
+                setDodDraft(e.target.value);
+                const v = Number(e.target.value);
+                if (e.target.value.trim() !== "" && Number.isFinite(v) && v >= 10 && v <= 90) {
+                  applyDodChange(v);
+                }
+              }}
+              onBlur={() => {
+                const v = Math.max(10, Math.min(90, Number(dodDraft) || workDodExactPct));
+                setDodDraft(String(Math.round(v)));
+                applyDodChange(v);
+              }}
+              className="w-full font-mono font-bold text-[#0D9468] focus:outline-none tabular-nums"
+            />
+            <span className="text-[10px] text-slate-400">%</span>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5">
+          <label className="block text-[10px] text-slate-500 font-medium">工作循环寿命 (次)</label>
+          <div className="flex items-center gap-1 mt-0.5">
+            <input
+              type="number"
+              data-testid="bess-aging-cycles-input"
+              min={200}
+              max={50000}
+              step={100}
+              value={cycDraft}
+              disabled={!onPatchBess}
+              onChange={(e) => {
+                setCycDraft(e.target.value);
+                const v = Number(e.target.value);
+                if (e.target.value.trim() !== "" && Number.isFinite(v) && v >= 500 && v <= 50000) {
+                  applyCyclesChange(v);
+                }
+              }}
+              onBlur={() => {
+                const v = Math.max(200, Math.min(50000, Number(cycDraft) || cyclesAtWork));
+                setCycDraft(String(Math.round(v)));
+                applyCyclesChange(v);
+              }}
+              className="w-full font-mono font-bold text-[#1565A8] focus:outline-none tabular-nums"
+            />
+            <span className="text-[10px] text-slate-400">次</span>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5">
+          <label className="block text-[10px] text-slate-500 font-medium">EOL 退运阈值 (%)</label>
+          <div className="flex items-center gap-1 mt-0.5">
+            <input
+              type="number"
+              data-testid="bess-aging-eol-input"
+              min={55}
+              max={95}
+              step={1}
+              value={eolDraft}
+              disabled={!onPatchBess}
+              onChange={(e) => {
+                setEolDraft(e.target.value);
+                const v = Number(e.target.value);
+                if (e.target.value.trim() !== "" && Number.isFinite(v) && v >= 55 && v <= 95) {
+                  applyEolChange(v);
+                }
+              }}
+              onBlur={() => {
+                const v = Math.max(55, Math.min(95, Number(eolDraft) || Math.round(eol * 100)));
+                setEolDraft(String(Math.round(v)));
+                applyEolChange(v);
+              }}
+              className="w-full font-mono font-bold text-slate-800 focus:outline-none tabular-nums"
+            />
+            <span className="text-[10px] text-slate-400">%</span>
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5">
+          <label className="block text-[10px] text-slate-500 font-medium">系统往返效率 RTE (%)</label>
+          <div className="flex items-center gap-1 mt-0.5">
+            <input
+              type="number"
+              data-testid="bess-aging-rte-input"
+              min={60}
+              max={99}
+              step={0.5}
+              value={rteDraft}
+              disabled={!onPatchBess}
+              onChange={(e) => {
+                setRteDraft(e.target.value);
+                const v = Number(e.target.value);
+                if (e.target.value.trim() !== "" && Number.isFinite(v) && v >= 60 && v <= 99) {
+                  applyRteChange(v);
+                }
+              }}
+              onBlur={() => {
+                const v = Math.max(60, Math.min(99, Number(rteDraft) || Number((rte * 100).toFixed(1))));
+                setRteDraft(v.toFixed(1));
+                applyRteChange(v);
+              }}
+              className="w-full font-mono font-bold text-emerald-700 focus:outline-none tabular-nums"
+            />
+            <span className="text-[10px] text-slate-400">%</span>
+          </div>
         </div>
       </div>
+
+      <div
+        data-testid="bess-aging-coupling-note"
+        className="text-[10px] text-emerald-900 bg-white/80 border border-emerald-100 rounded px-2.5 py-1 font-mono"
+      >
+        参数已双向联动: 老化系数 α={alphaCyc.toExponential(2)} · 等效满充放 {Math.round(cyclesAtWork * workDod).toLocaleString()} EFC · 联动吞吐磨损 ${bess.wear_cost_per_kwh.toFixed(4)}/kWh
+      </div>
+
       <div className="rounded-lg border border-emerald-100 bg-white overflow-hidden">
         <EChartBox option={option} height={240} />
       </div>

@@ -160,7 +160,20 @@ class TestWebApi(unittest.TestCase):
         r = self.client.get("/api/library")
         self.assertEqual(r.status_code, 200)
         cat = r.json()
-        self.assertGreaterEqual(len(cat["bess"]), 5)
+        self.assertGreaterEqual(len(cat["bess"]), 24)
+        bess_by_id = {b["id"]: b for b in cat["bess"]}
+        expected_sunwoda = {
+            "sunwoda_noahx_5015_2500": (5015.0, 2500.0),
+            "sunwoda_noahx_5015_1250": (5015.0, 1250.0),
+            "sunwoda_noahx_6260_1575": (6260.0, 1575.0),
+            "sunwoda_noahx_6260_3150": (6260.0, 3150.0),
+            "sunwoda_oasis_261_125": (261.0, 125.0),
+        }
+        for sid, (ekwh, pkw) in expected_sunwoda.items():
+            self.assertIn(sid, bess_by_id)
+            self.assertEqual(bess_by_id[sid]["specs"]["discrete_module_kwh"], ekwh)
+            self.assertEqual(bess_by_id[sid]["specs"]["discrete_module_pcs_kw"], pkw)
+            self.assertTrue(len(bess_by_id[sid].get("certifications", [])) >= 2)
         self.assertGreaterEqual(len(cat["diesel"]), 5)
         self.assertGreaterEqual(len(cat["pv"]), 3)
         self.assertGreaterEqual(len(cat["wind"]), 3)
@@ -367,6 +380,79 @@ class TestWebApi(unittest.TestCase):
         self.assertGreater(len(lines), 100)
         self.assertIn("tou_rate", lines[0])
         self.assertIn("load_t1_kw", lines[0])
+
+
+    def test_multi_container_bess_and_aging_coupling(self):
+        from mg_optsim.aging.degradation import evaluate_multi_year_degradation
+        from mg_optsim.ems_sim.state_machine import FiveStateEmsSimulator
+        from mg_optsim.milp_highs.solver import HiGHSMicrogridOptimizer
+        from mg_optsim.profiles.loader import load_or_synthesize_timeseries
+        from mg_optsim.scenarios import build_overseas_ci_config
+        from mg_optsim.schemas.config import DiscreteBessModuleConfig
+
+        cfg = build_overseas_ci_config()
+        cfg.project_meta.timestep_h = 1.0
+        cfg.assets_candidate.bess.e_max_kwh = 15000.0
+        cfg.assets_candidate.bess.p_max_kw = 7500.0
+        cfg.assets_candidate.bess.discrete_module_kwh = 0.0
+        cfg.assets_candidate.bess.discrete_module_pcs_kw = 0.0
+        cfg.assets_candidate.bess.discrete_modules = [
+            DiscreteBessModuleConfig(
+                id="sunwoda_noahx_5015_2500",
+                name="Sunwoda 5015/2.5MW",
+                module_kwh=5015.0,
+                module_pcs_kw=2500.0,
+            ),
+            DiscreteBessModuleConfig(
+                id="sunwoda_oasis_261_125",
+                name="Sunwoda 261/125kW",
+                module_kwh=261.0,
+                module_pcs_kw=125.0,
+            ),
+        ]
+        ts = load_or_synthesize_timeseries(cfg)
+        milp_res = HiGHSMicrogridOptimizer().solve(cfg, ts, mode="aggregated_fast", mip_rel_gap=0.02, time_limit_s=20.0)
+        self.assertTrue(milp_res.success)
+        self.assertLess(milp_res.max_power_balance_residual, 1e-6)
+        breakdown = milp_res.capacities.bess_module_breakdown or []
+        self.assertEqual(
+            round(sum(m["count"] * m["module_kwh"] for m in breakdown), 2),
+            round(milp_res.capacities.bess_energy_kwh, 2),
+        )
+        self.assertEqual(
+            round(sum(m["count"] * m["module_pcs_kw"] for m in breakdown), 2),
+            round(milp_res.capacities.bess_pcs_kw, 2),
+        )
+
+        # Verify cycle_fade_alpha coupling directly changes multi-year rainflow aging
+        ems_res = FiveStateEmsSimulator().simulate(cfg, ts, milp_res.capacities, multi_year_aging=False)
+        e_nom = max(milp_res.capacities.bess_energy_kwh, 1000.0)
+        soc_pu = ems_res.e_soc / e_nom
+        b_fast = cfg.assets_candidate.bess.model_copy(deep=True)
+        b_slow = cfg.assets_candidate.bess.model_copy(deep=True)
+        b_slow.cycle_fade_alpha = 2.9e-5
+        b_fast.cycle_fade_alpha = 1.16e-4
+        deg_slow = evaluate_multi_year_degradation(
+            soc_pu,
+            ts.temp_amb_c,
+            ems_res.p_ch,
+            ems_res.p_dis,
+            e_nom,
+            ts.timestep_h,
+            5,
+            b_slow,
+        )
+        deg_fast = evaluate_multi_year_degradation(
+            soc_pu,
+            ts.temp_amb_c,
+            ems_res.p_ch,
+            ems_res.p_dis,
+            e_nom,
+            ts.timestep_h,
+            5,
+            b_fast,
+        )
+        self.assertGreater(deg_fast[0].cycle_fade_pct, deg_slow[0].cycle_fade_pct)
 
 
 if __name__ == "__main__":

@@ -371,7 +371,9 @@ export const HomerSchematic: React.FC<HomerSchematicProps> = ({
               储能电池舱
             </text>
             <text x="377" y="291" textAnchor="middle" fontSize="9.5" fontWeight="600" fill="#059669">
-              {(bess.discrete_module_kwh ?? 0) > 0
+              {(bess.discrete_modules?.length ?? 0) > 1
+                ? `${bess.discrete_modules!.length}种舱型混选`
+                : (bess.discrete_module_kwh ?? 0) > 0
                 ? `${((bess.discrete_module_kwh ?? 0) / 1000).toFixed(2)}MWh×N舱`
                 : `上限 ${(bess.e_max_kwh / 1000).toFixed(1)} MWh`}
             </text>

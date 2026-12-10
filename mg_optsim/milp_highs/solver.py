@@ -76,7 +76,23 @@ class HiGHSMicrogridOptimizer:
         pcs_ub = bess_cfg.p_min_kw if not bess_cfg.allow_sizing else bess_cfg.p_max_kw
 
         bess_n_mod_idx = None
-        if bess_cfg.allow_sizing and bess_cfg.discrete_module_kwh > 0.0:
+        bess_n_mods_idx = None
+        if bess_cfg.allow_sizing and len(bess_cfg.discrete_modules) > 0:
+            mods = bess_cfg.discrete_modules
+            ub_list = []
+            for m in mods:
+                u_e = int(math.floor(bess_e_ub / max(m.module_kwh, 1e-6) + 1e-9))
+                u_p = int(math.floor(pcs_ub / max(m.module_pcs_kw, 1e-6) + 1e-9)) if pcs_ub > 0.0 else u_e
+                ub_list.append(float(max(0, min(u_e, u_p))))
+            bess_n_mods_idx = builder.add_vars(
+                "bess_n_mods",
+                len(mods),
+                lb=0.0,
+                ub=np.array(ub_list, dtype=np.float64),
+                obj=0.0,
+                integrality=1,
+            )
+        elif bess_cfg.allow_sizing and bess_cfg.discrete_module_kwh > 0.0:
             mod_lb = int(math.ceil(bess_e_lb / bess_cfg.discrete_module_kwh - 1e-9))
             mod_ub = max(mod_lb, int(math.floor(bess_e_ub / bess_cfg.discrete_module_kwh + 1e-9)))
             bess_e_ub = max(bess_e_ub, mod_ub * bess_cfg.discrete_module_kwh)
@@ -292,6 +308,7 @@ class HiGHSMicrogridOptimizer:
             wind_n=wind_n_idx,
             p_wind=p_wind_idx,
             p_wind_curt=p_wind_curt_idx,
+            bess_n_mods=bess_n_mods_idx,
             chp_p=chp_p_idx,
             tes_e=tes_e_idx,
             p_chp=p_chp_idx,
@@ -353,7 +370,35 @@ class HiGHSMicrogridOptimizer:
         ]
         wind_units = int(round(x[v.wind_n]))
         wind_kw = round(wind_units * wind_cfg.unit_rated_kw, 3)
-        bess_mods = int(round(x[v.bess_n_mod])) if v.bess_n_mod is not None else None
+        bess_mods: int | None = None
+        bess_breakdown = None
+        if v.bess_n_mods is not None and len(bess_cfg.discrete_modules) > 0:
+            counts = [int(round(float(x[idx]))) for idx in v.bess_n_mods]
+            bess_mods = sum(counts)
+            bess_breakdown = [
+                {
+                    "id": m.id,
+                    "name": m.name,
+                    "count": cnt,
+                    "module_kwh": m.module_kwh,
+                    "module_pcs_kw": m.module_pcs_kw,
+                }
+                for m, cnt in zip(bess_cfg.discrete_modules, counts)
+                if cnt > 0
+            ]
+        elif v.bess_n_mod is not None:
+            bess_mods = int(round(float(x[v.bess_n_mod])))
+            if bess_mods > 0 and bess_cfg.discrete_module_kwh > 0.0:
+                bess_breakdown = [
+                    {
+                        "id": "single_discrete",
+                        "name": f"{bess_cfg.discrete_module_kwh:.0f} kWh / {bess_cfg.discrete_module_pcs_kw:.0f} kW",
+                        "count": bess_mods,
+                        "module_kwh": bess_cfg.discrete_module_kwh,
+                        "module_pcs_kw": bess_cfg.discrete_module_pcs_kw,
+                    }
+                ]
+
         caps = InstalledCapacities(
             pv_dc_kwp=round(float(x[v.pv_dc]), 3),
             pv_ac_kwac=round(float(x[v.pv_ac]), 3),
@@ -364,6 +409,7 @@ class HiGHSMicrogridOptimizer:
             wind_kw=wind_kw,
             wind_units=wind_units,
             bess_modules=bess_mods,
+            bess_module_breakdown=bess_breakdown,
             chp_kw=round(float(x[v.chp_p]), 3) if v.chp_p is not None else 0.0,
             tes_kwhth=round(float(x[v.tes_e]), 3) if v.tes_e is not None else 0.0,
             electrolyzer_kw=round(float(x[v.elz_p]), 3) if v.elz_p is not None else 0.0,

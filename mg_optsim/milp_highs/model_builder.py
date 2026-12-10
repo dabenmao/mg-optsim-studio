@@ -51,6 +51,7 @@ class VarIndexMap:
     wind_n: int
     p_wind: np.ndarray          # (N,)
     p_wind_curt: np.ndarray     # (N,)
+    bess_n_mods: np.ndarray | None = None
 
     # Stage 3 optional Multi-Energy Hub (Thermal/CHP & Hydrogen) variables
     chp_p: int | None = None

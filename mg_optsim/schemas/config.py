@@ -191,6 +191,13 @@ class SocLayersConfig(BaseModel):
     work_max: float = 0.90
 
 
+class DiscreteBessModuleConfig(BaseModel):
+    id: str
+    name: str
+    module_kwh: float = Field(gt=0.0)
+    module_pcs_kw: float = Field(gt=0.0)
+
+
 class BessCandidateConfig(BaseModel):
     allow_sizing: bool = True
     e_min_kwh: float = Field(default=0.0, ge=0.0)
@@ -213,6 +220,8 @@ class BessCandidateConfig(BaseModel):
     aux_cooling_pct: float = Field(default=0.015, ge=0.0)
     discrete_module_kwh: float = Field(default=0.0, ge=0.0)
     discrete_module_pcs_kw: float = Field(default=0.0, ge=0.0)
+    discrete_modules: List[DiscreteBessModuleConfig] = Field(default_factory=list)
+    cycle_fade_alpha: float = Field(default=5.8e-5, gt=0.0, le=1e-2)
 
     @model_validator(mode="after")
     def _validate_soc_layers(self) -> "BessCandidateConfig":

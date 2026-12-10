@@ -174,6 +174,8 @@ export interface ProjectConfig {
       aux_cooling_pct: number;
       discrete_module_kwh?: number;
       discrete_module_pcs_kw?: number;
+      discrete_modules?: { id: string; name: string; module_kwh: number; module_pcs_kw: number }[];
+      cycle_fade_alpha?: number;
     };
     diesel_pool: {
       allow_sizing: boolean;
@@ -304,6 +306,7 @@ export interface InstalledCapacities {
   wind_kw?: number;
   wind_units?: number;
   bess_modules?: number | null;
+  bess_module_breakdown?: { id: string; name: string; count: number; module_kwh: number; module_pcs_kw: number }[] | null;
   chp_kw?: number;
   tes_kwhth?: number;
   electrolyzer_kw?: number;
@@ -554,6 +557,7 @@ export interface LibraryHardwareItem {
   name: string;
   vendor: string;
   tag: string;
+  certifications?: string[];
   specs: Record<string, any>;
 }
 

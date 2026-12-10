@@ -292,9 +292,20 @@ export const OptimizerCompare: React.FC<OptimizerCompareProps> = ({
                         </div>
                       </td>
                       <td className="py-2.5 px-2 font-mono text-[11px] text-slate-700">
-                        {caps
-                          ? `${(caps.pv_dc_kwp / 1000).toFixed(1)}MW${(caps.wind_kw ?? 0) > 0 ? ` + ${(caps.wind_kw! / 1000).toFixed(1)}MW风` : ""} / ${(caps.bess_energy_kwh / 1000).toFixed(1)}MWh${caps.bess_modules ? `(${caps.bess_modules}舱)` : ""} / ${(caps.diesel_total_kw / 1000).toFixed(1)}MW`
-                          : j.stage_message}
+                        {caps ? (
+                          <div>
+                            <div>
+                              {`${(caps.pv_dc_kwp / 1000).toFixed(1)}MW${(caps.wind_kw ?? 0) > 0 ? ` + ${(caps.wind_kw! / 1000).toFixed(1)}MW风` : ""} / ${(caps.bess_energy_kwh / 1000).toFixed(1)}MWh${caps.bess_modules ? `(${caps.bess_modules}舱)` : ""} / ${(caps.diesel_total_kw / 1000).toFixed(1)}MW`}
+                            </div>
+                            {caps.bess_module_breakdown && caps.bess_module_breakdown.length > 0 && (
+                              <div className="text-[10px] text-emerald-700 truncate max-w-[260px]" title={caps.bess_module_breakdown.map((m) => `${m.count}×${m.name}`).join(" + ")}>
+                                {caps.bess_module_breakdown.map((m) => `${m.count}×${(m.module_kwh / 1000).toFixed(2)}MWh/${(m.module_pcs_kw / 1000).toFixed(2)}MW`).join(" + ")}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          j.stage_message
+                        )}
                       </td>
                       <td className="py-2.5 px-2 font-mono text-slate-700">
                         {k ? `${(k.total_capex / 1e6).toFixed(2)}M` : "-"}

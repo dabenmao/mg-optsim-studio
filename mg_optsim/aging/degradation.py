@@ -42,9 +42,9 @@ def evaluate_multi_year_degradation(
     cycles = rainflow_count(soc_series)
     eq_full_cycles = float(sum(dod * w for dod, _, w in cycles))
 
-    # Calibrated LFP cycle fade coefficient:
-    # At DoD=0.80, ~5000 cycles => 20% fade -> ~0.00004 fade per 0.80^1.65 cycle => alpha_cyc ~ 5.8e-5
-    alpha_cyc = 5.8e-5
+    # Calibrated LFP cycle fade coefficient (configurable via bess_cfg.cycle_fade_alpha):
+    # Default 5.8e-5 gives ~7,321 cycles at DoD=60%, 0.50C, EOL=80%
+    alpha_cyc = float(getattr(bess_cfg, "cycle_fade_alpha", 5.8e-5) or 5.8e-5)
     beta_dod = 1.65
     gamma_soc = 0.25
 
