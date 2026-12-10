@@ -164,21 +164,52 @@ class TestWebApi(unittest.TestCase):
         self.assertGreaterEqual(len(cat["diesel"]), 5)
         self.assertGreaterEqual(len(cat["pv"]), 3)
         self.assertGreaterEqual(len(cat["wind"]), 3)
-        self.assertEqual(len(cat["tariffs"]), 8)
-        expected_ids = {
-            "ph_meralco_ind",
-            "th_pea_mea_tou",
-            "my_tnb_e2_c2",
-            "id_pln_i3",
-            "vn_evn_industrial",
-            "jp_tepco_hv",
-            "mm_moee_ind",
-            "kh_edc_mv_ind",
-        }
-        actual_ids = {item["id"] for item in cat["tariffs"]}
-        self.assertEqual(actual_ids, expected_ids)
+        self.assertEqual(len(cat["tariffs"]), 47)
+
+        country_codes = {item["country_code"] for item in cat["tariffs"]}
+        self.assertEqual(country_codes, {"PH", "TH", "MY", "ID", "VN", "JP", "MM", "KH"})
+
+        # Ensure every country has both industrial & commercial classes and every template validates against TariffConfig
+        for cc in country_codes:
+            classes = {item["customer_class"] for item in cat["tariffs"] if item["country_code"] == cc}
+            self.assertEqual(classes, {"industrial", "commercial"}, msg=f"Missing C/I coverage for {cc}")
+
         for item in cat["tariffs"]:
             TariffConfig.model_validate(item["tariff"])
+            self.assertIn(item["voltage_level"], ("HV", "MV", "LV"))
+            self.assertTrue(item["local_rate_summary"])
+            self.assertTrue(item["source_note"])
+
+        # Test filterable /api/tariffs query endpoint
+        r_vn = self.client.get("/api/tariffs?country_code=VN&customer_class=industrial&voltage_level=HV")
+        self.assertEqual(r_vn.status_code, 200)
+        vn_items = r_vn.json()["items"]
+        self.assertEqual([it["id"] for it in vn_items], ["vn_evn_ind_110kv"])
+
+        r_my = self.client.get("/api/tariffs?country_code=MY")
+        self.assertEqual(r_my.status_code, 200)
+        self.assertEqual(r_my.json()["total"], 9)
+
+        r_q = self.client.get("/api/tariffs?q=Meralco")
+        self.assertEqual(r_q.status_code, 200)
+        self.assertEqual(r_q.json()["total"], 4)
+
+        # Test custom tariff POST & DELETE persistence
+        custom_payload = {
+            **cat["tariffs"][0],
+            "id": "custom_unittest_sg",
+            "country_code": "SG",
+            "country": "新加坡 Singapore",
+            "region": "SP Group",
+            "name": "UnitTest SG MV Tariff",
+        }
+        r_post = self.client.post("/api/tariffs/custom", json=custom_payload)
+        self.assertEqual(r_post.status_code, 200)
+        self.assertEqual(r_post.json()["id"], "custom_unittest_sg")
+
+        r_del = self.client.delete("/api/tariffs/custom/custom_unittest_sg")
+        self.assertEqual(r_del.status_code, 200)
+        self.assertTrue(r_del.json()["deleted"])
 
     def test_discrete_bess_wind_ev_dr_pipeline(self):
         from mg_optsim.ems_sim.state_machine import FiveStateEmsSimulator

@@ -13,7 +13,12 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, ValidationError
 
 from mg_optsim import __version__
-from mg_optsim.library import get_library_catalog
+from mg_optsim.library import (
+    delete_custom_tariff,
+    get_library_catalog,
+    query_tariffs,
+    save_custom_tariff,
+)
 from mg_optsim.profiles.solar_api import fetch_weather_profile
 from mg_optsim.reporters.manual_builder import DEFAULT_MANUAL_PATH, build_user_manual_docx
 from mg_optsim.scenarios import (
@@ -112,6 +117,44 @@ def download_user_manual_docx():
 @router.get("/library")
 def get_library() -> Dict[str, Any]:
     return sanitize_json(get_library_catalog())
+
+
+@router.get("/tariffs")
+def list_tariffs(
+    country_code: Optional[str] = Query(default=None),
+    region: Optional[str] = Query(default=None),
+    customer_class: Optional[Literal["industrial", "commercial"]] = Query(default=None),
+    voltage_level: Optional[Literal["HV", "MV", "LV"]] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+) -> Dict[str, Any]:
+    return sanitize_json(
+        query_tariffs(
+            country_code=country_code,
+            region=region,
+            customer_class=customer_class,
+            voltage_level=voltage_level,
+            q=q,
+        )
+    )
+
+
+@router.post("/tariffs/custom")
+def create_custom_tariff(payload: Dict[str, Any]) -> Dict[str, Any]:
+    try:
+        saved = save_custom_tariff(payload)
+        return sanitize_json(saved)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors())
+    except KeyError as exc:
+        raise HTTPException(status_code=400, detail=f"Missing required field: {exc}")
+
+
+@router.delete("/tariffs/custom/{tariff_id}")
+def remove_custom_tariff(tariff_id: str) -> Dict[str, Any]:
+    ok = delete_custom_tariff(tariff_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Custom tariff not found or built-in")
+    return {"deleted": True, "id": tariff_id}
 
 
 @router.get("/templates")

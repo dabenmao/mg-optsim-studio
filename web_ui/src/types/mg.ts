@@ -559,13 +559,42 @@ export interface LibraryHardwareItem {
 
 export interface LibraryTariffItem {
   id: string;
+  country_code?: string;
   country: string;
+  region?: string;
+  utility?: string;
+  tariff_code?: string;
   name: string;
+  customer_class?: "industrial" | "commercial";
+  voltage_level?: "HV" | "MV" | "LV";
+  voltage_desc?: string;
   currency: string;
+  local_currency?: string;
+  fx_local_per_usd?: number;
+  local_rate_summary?: string;
+  source_note?: string;
+  is_builtin?: boolean;
   enable_kva_demand: boolean;
   location_hint: { lat: number; lon: number; timezone: string };
   summary: string;
   tariff: TariffConfig;
+}
+
+export interface TariffCountryFacet {
+  country_code: string;
+  country: string;
+  count: number;
+}
+
+export interface TariffSearchResponse {
+  items: LibraryTariffItem[];
+  total: number;
+  all_total: number;
+  facets: {
+    countries: TariffCountryFacet[];
+    voltage_levels: ("HV" | "MV" | "LV")[];
+    customer_classes: ("industrial" | "commercial")[];
+  };
 }
 
 export interface LibraryCatalogResponse {
@@ -574,6 +603,7 @@ export interface LibraryCatalogResponse {
   pv: LibraryHardwareItem[];
   wind: LibraryHardwareItem[];
   tariffs: LibraryTariffItem[];
+  tariff_facets?: TariffSearchResponse["facets"];
 }
 
 export interface OstArchItem {

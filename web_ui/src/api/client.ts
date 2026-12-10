@@ -4,6 +4,7 @@ import type {
   JobDmapResponse,
   JobListItem,
   LibraryCatalogResponse,
+  LibraryTariffItem,
   MonteCarloRiskResponse,
   MultiYearExpansionResponse,
   OperationalDmapMetric,
@@ -12,6 +13,7 @@ import type {
   ProjectConfig,
   ScenarioTemplate,
   SensitivityMatrix,
+  TariffSearchResponse,
   TimeseriesSlice,
   WeatherFetchResponse,
 } from "../types/mg";
@@ -112,6 +114,32 @@ export const api = {
       `/api/jobs/${encodeURIComponent(jobId)}/dmap?metric=${encodeURIComponent(metric)}`
     ),
   getLibrary: () => reqJson<LibraryCatalogResponse>("/api/library"),
+  searchTariffs: (params?: {
+    country_code?: string;
+    region?: string;
+    customer_class?: string;
+    voltage_level?: string;
+    q?: string;
+  }) => {
+    const usp = new URLSearchParams();
+    if (params?.country_code) usp.set("country_code", params.country_code);
+    if (params?.region) usp.set("region", params.region);
+    if (params?.customer_class) usp.set("customer_class", params.customer_class);
+    if (params?.voltage_level) usp.set("voltage_level", params.voltage_level);
+    if (params?.q) usp.set("q", params.q);
+    const qs = usp.toString();
+    return reqJson<TariffSearchResponse>(`/api/tariffs${qs ? `?${qs}` : ""}`);
+  },
+  saveCustomTariff: (item: LibraryTariffItem) =>
+    reqJson<LibraryTariffItem>("/api/tariffs/custom", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(item),
+    }),
+  deleteCustomTariff: (id: string) =>
+    reqJson<{ deleted: boolean; id: string }>(`/api/tariffs/custom/${encodeURIComponent(id)}`, {
+      method: "DELETE",
+    }),
   computeOst: (jobId: string, payload: { x_param: string; y_param: string; grid_size: 3 | 4 }) =>
     reqJson<OstSurfaceResponse>(`/api/jobs/${encodeURIComponent(jobId)}/ost`, {
       method: "POST",
