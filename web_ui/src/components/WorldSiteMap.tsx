@@ -54,11 +54,13 @@ function createBasemapLayer(id: BasemapId): L.Layer {
       attribution: "&copy; OpenStreetMap contributors",
     });
   }
-  return L.tileLayer("https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png", {
-    subdomains: "abcd",
-    maxZoom: 19,
-    attribution: "&copy; OpenStreetMap &copy; CARTO",
-  });
+  return L.tileLayer(
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    {
+      maxZoom: 18,
+      attribution: "Tiles &copy; Esri &mdash; World Street Map",
+    }
+  );
 }
 
 const TARGET_ICON = L.divIcon({
