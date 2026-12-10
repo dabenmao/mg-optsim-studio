@@ -1,21 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CloudSun,
-  Compass,
-  Crosshair,
   FileUp,
   Globe,
   Loader2,
   MapPin,
-  Maximize2,
   RotateCcw,
   Thermometer,
   Zap,
-  ZoomIn,
-  ZoomOut,
 } from "lucide-react";
 import { api } from "../api/client";
 import { EChartBox } from "../components/EChartBox";
+import { WorldSiteMap } from "../components/WorldSiteMap";
 import type { ProfilePreviewResponse, ProjectConfig, WeatherFetchResponse } from "../types/mg";
 
 interface SiteResourceStudioProps {
@@ -55,114 +51,6 @@ const MONTH_START_DAYS: Record<number, string> = {
 const DAY_AXIS = Array.from({ length: 365 }, (_, i) => i + 1);
 const HOUR_AXIS = Array.from({ length: 24 }, (_, i) => `${String(i).padStart(2, "0")}h`);
 
-// Accurate Equirectangular Continent & Island Polygons projected onto 720x360 canvas:
-// x = (lon + 180) * 2, y = (90 - lat) * 2
-const WORLD_CONTINENT_POLYGONS: number[][][] = [
-  // North America
-  [
-    [-168, 66], [-140, 70], [-95, 72], [-78, 63], [-55, 52], [-66, 44], [-80, 26],
-    [-88, 21], [-84, 10], [-78, 8], [-92, 14], [-105, 20], [-115, 31], [-125, 42], [-136, 57], [-162, 56],
-  ],
-  // South America
-  [
-    [-78, 9], [-62, 10], [-48, 0], [-35, -6], [-39, -18], [-53, -34], [-67, -54],
-    [-74, -52], [-72, -35], [-70, -18], [-81, -5],
-  ],
-  // Europe
-  [
-    [-9, 36], [-9, 43], [-2, 44], [2, 51], [8, 54], [6, 61], [18, 70], [32, 70],
-    [55, 68], [60, 52], [42, 43], [28, 41], [18, 40], [12, 44], [3, 42], [-5, 36],
-  ],
-  // UK & Ireland
-  [[-6, 50], [-5, 58], [-1, 58], [1.5, 52], [0, 50.5]],
-  // Africa
-  [
-    [-17, 15], [-6, 35], [10, 37], [25, 32], [33, 30], [43, 12], [51, 11], [41, -2],
-    [40, -15], [34, -26], [20, -35], [15, -26], [12, -12], [9, 4], [-8, 5], [-16, 11],
-  ],
-  // Madagascar
-  [[44, -25], [47, -25], [50, -12], [47, -14], [44, -20]],
-  // Eurasia Mainland + Indochina & Malay Peninsula
-  [
-    [28, 41], [42, 42], [56, 52], [65, 68], [105, 74], [145, 70], [172, 65],
-    [160, 55], [142, 46], [135, 44], [129, 35], [126, 38], [122, 40], [121, 31],
-    [116, 22], [109, 20], [109, 12], [105, 9], [100, 13], [102, 5], [104, 1.3],
-    [100, 6], [98, 12], [96, 16], [94, 16], [92, 21], [88, 22], [78, 8], [72, 20],
-    [66, 24], [56, 25], [48, 29], [36, 34],
-  ],
-  // Hainan & Taiwan
-  [[108.6, 19.8], [110.9, 20.1], [110.4, 18.2], [108.7, 18.5]],
-  [[120.1, 22.0], [121.9, 25.1], [121.5, 22.5], [120.4, 21.9]],
-  // Japan Archipelago (Kyushu, Shikoku, Honshu, Hokkaido)
-  [[129.6, 31.3], [131.2, 31.4], [131.6, 33.6], [129.9, 33.4]],
-  [[132.2, 33.0], [134.7, 33.8], [134.4, 34.4], [132.3, 33.9]],
-  [[131.0, 34.0], [135.5, 34.3], [137.0, 34.6], [140.8, 35.7], [141.5, 41.2], [139.8, 41.0], [136.5, 36.8], [133.2, 35.4]],
-  [[139.9, 41.4], [145.6, 43.4], [142.0, 45.5], [140.1, 42.6]],
-  // Philippines (Luzon, Visayas/Cebu, Palawan, Mindanao)
-  [[119.8, 18.5], [122.4, 18.2], [122.5, 14.0], [123.9, 13.0], [122.6, 12.6], [120.2, 13.8]],
-  [[117.1, 8.4], [119.6, 11.2], [119.9, 10.6], [117.4, 8.1]],
-  [[122.2, 11.8], [124.2, 11.4], [124.0, 9.5], [123.2, 9.2], [122.0, 10.6]],
-  [[124.4, 12.5], [125.6, 12.2], [125.3, 10.1], [124.3, 10.4]],
-  [[121.9, 9.6], [126.4, 9.2], [125.8, 5.7], [122.0, 6.8]],
-  // Indonesia Archipelago (Sumatra, Java, Bali/Lombok, Borneo, Sulawesi, Halmahera, Papua West)
-  [[95.3, 5.6], [99.6, 3.3], [104.2, -1.0], [105.9, -5.8], [103.5, -5.8], [97.4, 1.5]],
-  [[105.3, -6.1], [114.4, -7.8], [114.4, -8.7], [106.0, -7.2]],
-  [[114.6, -8.2], [118.9, -8.4], [118.8, -8.9], [114.7, -8.8]],
-  [[109.0, 1.5], [117.5, 6.9], [118.9, 5.2], [118.0, 1.2], [116.0, -3.9], [110.4, -3.3]],
-  [[118.8, 1.2], [125.2, 1.6], [123.0, -0.5], [122.9, -4.6], [119.3, -5.5], [119.8, -1.2]],
-  [[127.4, 1.8], [128.7, 1.5], [128.4, -0.8], [127.3, 0.2]],
-  [[132.0, -1.6], [141.0, -2.5], [141.0, -8.6], [135.0, -4.5]],
-  // Australia & New Zealand
-  [
-    [114, -22], [129, -14], [142, -11], [153, -27], [149, -38], [137, -35], [124, -34], [115, -34],
-  ],
-  [[167, -46], [178, -37], [175, -35], [166, -45]],
-  // Greenland
-  [
-    [-52, 60], [-42, 82], [-20, 81], [-22, 70], [-44, 60],
-  ],
-];
-
-interface MapViewBox {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-const FULL_VB: MapViewBox = { x: 0, y: 0, w: 720, h: 360 };
-// 5x focus on Southeast Asia + Japan (lon 85°E..157°E, lat -12°S..48°N) -> x: 530..674, y: 84..156
-const APAC_VB: MapViewBox = { x: 530, y: 78, w: 144, h: 72 };
-
-function clampViewBox(vb: MapViewBox): MapViewBox {
-  const w = Math.max(72, Math.min(720, vb.w));
-  const h = w / 2;
-  const x = Math.max(0, Math.min(720 - w, vb.x));
-  const y = Math.max(0, Math.min(360 - h, vb.y));
-  return { x, y, w, h };
-}
-
-function lonLatToSvg(lon: number, lat: number): [number, number] {
-  return [(lon + 180) * 2, (90 - lat) * 2];
-}
-
-function getSvgPoint(svg: SVGSVGElement, clientX: number, clientY: number): [number, number] | null {
-  const ctm = svg.getScreenCTM();
-  if (!ctm) return null;
-  const pt = svg.createSVGPoint();
-  pt.x = clientX;
-  pt.y = clientY;
-  const svgPt = pt.matrixTransform(ctm.inverse());
-  return [Math.max(0, Math.min(720, svgPt.x)), Math.max(0, Math.min(360, svgPt.y))];
-}
-
-function getSvgLatLon(svg: SVGSVGElement, clientX: number, clientY: number): [number, number] | null {
-  const pt = getSvgPoint(svg, clientX, clientY);
-  if (!pt) return null;
-  const [x, y] = pt;
-  return [90 - y / 2, x / 2 - 180];
-}
-
 export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
   config,
   onChange,
@@ -184,53 +72,9 @@ export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
   const [preview, setPreview] = useState<ProfilePreviewResponse | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [dmapType, setDmapType] = useState<"load_kw" | "pv_pu" | "temp_c" | "wind_ms">("load_kw");
-  const [hoverCoord, setHoverCoord] = useState<[number, number] | null>(null);
-  const [viewBox, setViewBox] = useState<MapViewBox>(FULL_VB);
-
-  const svgRef = useRef<SVGSVGElement | null>(null);
-  const dragRef = useRef<{
-    active: boolean;
-    moved: boolean;
-    startClientX: number;
-    startClientY: number;
-    startVb: MapViewBox;
-  }>({ active: false, moved: false, startClientX: 0, startClientY: 0, startVb: FULL_VB });
 
   const pvUploadRef = useRef<HTMLInputElement | null>(null);
   const loadUploadRef = useRef<HTMLInputElement | null>(null);
-
-  const mapZoom = 720 / viewBox.w;
-  const invZ = 1 / mapZoom;
-
-  const zoomAtPoint = (factor: number, cx?: number, cy?: number) => {
-    setViewBox((prev) => {
-      const targetW = Math.max(72, Math.min(720, prev.w / factor));
-      const targetH = targetW / 2;
-      const focusX = cx ?? prev.x + prev.w / 2;
-      const focusY = cy ?? prev.y + prev.h / 2;
-      const ratioX = (focusX - prev.x) / prev.w;
-      const ratioY = (focusY - prev.y) / prev.h;
-      return clampViewBox({
-        x: focusX - ratioX * targetW,
-        y: focusY - ratioY * targetH,
-        w: targetW,
-        h: targetH,
-      });
-    });
-  };
-
-  useEffect(() => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const pt = getSvgPoint(svg, e.clientX, e.clientY);
-      const factor = e.deltaY < 0 ? 1.28 : 1 / 1.28;
-      zoomAtPoint(factor, pt?.[0], pt?.[1]);
-    };
-    svg.addEventListener("wheel", onWheel, { passive: false });
-    return () => svg.removeEventListener("wheel", onWheel);
-  }, []);
 
   const patchConfig = (fn: (draft: ProjectConfig) => void) => {
     const next: ProjectConfig = JSON.parse(JSON.stringify(config));
@@ -239,7 +83,7 @@ export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
   };
 
   // Auto-update recommended tilt/azimuth defaults when latitude hemisphere flips
-  const updateLocation = (lat: number, lon: number, tz?: string, centerIfZoomed = false) => {
+  const updateLocation = (lat: number, lon: number, tz?: string) => {
     const clampedLat = Math.max(-75, Math.min(75, Number(lat.toFixed(3))));
     const clampedLon = Math.max(-180, Math.min(180, Number(lon.toFixed(3))));
     setTiltDeg(Number(Math.min(Math.max(Math.abs(clampedLat) * 0.85, 8.0), 45.0).toFixed(1)));
@@ -249,12 +93,6 @@ export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
       d.project_meta.location.lon = clampedLon;
       if (tz) d.project_meta.location.timezone = tz;
     });
-    if (centerIfZoomed) {
-      const [sx, sy] = lonLatToSvg(clampedLon, clampedLat);
-      setViewBox((prev) =>
-        720 / prev.w > 1.05 ? clampViewBox({ x: sx - prev.w / 2, y: sy - prev.h / 2, w: prev.w, h: prev.h }) : prev
-      );
-    }
   };
 
   // Trigger profile preview whenever location/resource/load/outage settings change
@@ -368,59 +206,6 @@ export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
     } catch (e: any) {
       onNotify(`CSV 上传失败: ${e.message}`);
     }
-  };
-
-  const handleMapMouseDown = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (e.button !== 0) return;
-    dragRef.current = {
-      active: true,
-      moved: false,
-      startClientX: e.clientX,
-      startClientY: e.clientY,
-      startVb: viewBox,
-    };
-  };
-
-  const handleMapMouseMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const svg = e.currentTarget;
-    if (dragRef.current.active) {
-      const dxPx = e.clientX - dragRef.current.startClientX;
-      const dyPx = e.clientY - dragRef.current.startClientY;
-      if (Math.hypot(dxPx, dyPx) >= 4 && mapZoom > 1.01) {
-        dragRef.current.moved = true;
-        const rect = svg.getBoundingClientRect();
-        if (rect.width > 0 && rect.height > 0) {
-          const dxSvg = (dxPx / rect.width) * dragRef.current.startVb.w;
-          const dySvg = (dyPx / rect.height) * dragRef.current.startVb.h;
-          setViewBox(
-            clampViewBox({
-              x: dragRef.current.startVb.x - dxSvg,
-              y: dragRef.current.startVb.y - dySvg,
-              w: dragRef.current.startVb.w,
-              h: dragRef.current.startVb.h,
-            })
-          );
-        }
-        return;
-      }
-    }
-    const coord = getSvgLatLon(svg, e.clientX, e.clientY);
-    if (coord) setHoverCoord([Number(coord[0].toFixed(2)), Number(coord[1].toFixed(2))]);
-  };
-
-  const handleMapMouseUp = (e: React.MouseEvent<SVGSVGElement>) => {
-    const wasDrag = dragRef.current.moved;
-    dragRef.current.active = false;
-    dragRef.current.moved = false;
-    if (wasDrag) return;
-    const coord = getSvgLatLon(e.currentTarget, e.clientX, e.clientY);
-    if (coord) updateLocation(coord[0], coord[1]);
-  };
-
-  const handleMapMouseLeave = () => {
-    dragRef.current.active = false;
-    dragRef.current.moved = false;
-    setHoverCoord(null);
   };
 
   // DMap ECharts Heatmap Option
@@ -651,7 +436,6 @@ export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
     };
   }, [preview]);
 
-  const [pinX, pinY] = lonLatToSvg(loc.lon, loc.lat);
   const k = preview?.kpis;
   const hasRealWeather = Boolean(config.loads.pv_profile_path);
 
@@ -694,7 +478,7 @@ export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
                       key={p.id}
                       type="button"
                       data-testid={`preset-site-${p.id}`}
-                      onClick={() => updateLocation(p.lat, p.lon, p.tz, true)}
+                      onClick={() => updateLocation(p.lat, p.lon, p.tz)}
                       className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition ${
                         active
                           ? "bg-[#1565A8] border-[#1565A8] text-white shadow-sm"
@@ -874,276 +658,13 @@ export const SiteResourceStudio: React.FC<SiteResourceStudioProps> = ({
           </div>
         </div>
 
-        {/* Right 7 Cols: Interactive Zoomable Equirectangular World Coordinate Picker */}
-        <div className="col-span-12 xl:col-span-7 rounded-xl border border-[#DCE4EE] bg-white shadow-sm overflow-hidden flex flex-col">
-          <div className="px-4 py-2 border-b border-[#DCE4EE] bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2 font-bold text-[#0F2E4D]">
-              <Crosshair className="w-4 h-4 text-[#1565A8]" />
-              <span>全球经纬度交互选址地图 (点击落点 · 滚轮缩放 · 拖拽平移)</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 font-mono text-[11px]">
-              {hoverCoord && (
-                <span className="text-sky-700 bg-sky-50 px-2 py-0.5 rounded border border-sky-200">
-                  鼠标 {hoverCoord[0].toFixed(2)}°, {hoverCoord[1].toFixed(2)}°
-                </span>
-              )}
-              <span className="text-slate-700 font-semibold">
-                落点 {loc.lat.toFixed(3)}°, {loc.lon.toFixed(3)}°
-              </span>
-            </div>
-          </div>
-
-          {/* Map Zoom & Region Controls Toolbar */}
-          <div className="px-3 py-1.5 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                data-testid="map-zoom-in"
-                onClick={() => zoomAtPoint(1.5)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-[#F8FAFC] hover:bg-sky-50 text-slate-800 font-semibold transition"
-              >
-                <ZoomIn className="w-3.5 h-3.5 text-[#1565A8]" /> 放大
-              </button>
-              <button
-                type="button"
-                data-testid="map-zoom-out"
-                onClick={() => zoomAtPoint(1 / 1.5)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-[#F8FAFC] hover:bg-sky-50 text-slate-800 font-semibold transition"
-              >
-                <ZoomOut className="w-3.5 h-3.5 text-[#1565A8]" /> 缩小
-              </button>
-              <button
-                type="button"
-                data-testid="map-focus-apac"
-                onClick={() => setViewBox(APAC_VB)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 font-semibold transition"
-              >
-                <Compass className="w-3.5 h-3.5" /> 聚焦东南亚/日本
-              </button>
-              <button
-                type="button"
-                data-testid="map-zoom-reset"
-                onClick={() => setViewBox(FULL_VB)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 font-medium transition"
-              >
-                <Maximize2 className="w-3 h-3" /> 全球 1×
-              </button>
-            </div>
-            <div className="flex items-center gap-2">
-              <span
-                data-testid="map-zoom-badge"
-                className="font-mono font-bold px-2 py-0.5 rounded bg-[#EFF6FF] text-[#1565A8] border border-sky-200"
-              >
-                {mapZoom.toFixed(1)}×
-              </span>
-              <span className="text-slate-400 hidden sm:inline">
-                {mapZoom > 1.05 ? "按住左键拖拽平移" : "放大后可精细点击岛屿/园区"}
-              </span>
-            </div>
-          </div>
-
-          <div className="p-3 bg-[#F8FAFC] flex-1 flex items-center justify-center">
-            <svg
-              ref={svgRef}
-              data-testid="world-map-svg"
-              viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
-              preserveAspectRatio="xMidYMid meet"
-              onMouseDown={handleMapMouseDown}
-              onMouseMove={handleMapMouseMove}
-              onMouseUp={handleMapMouseUp}
-              onMouseLeave={handleMapMouseLeave}
-              className="aspect-[2/1] w-full max-w-[660px] h-auto rounded-lg border border-[#DCE4EE] bg-[#EEF5FC] cursor-crosshair select-none block"
-            >
-              <rect x={0} y={0} width={720} height={360} fill="#EEF5FC" />
-              {/* Primary 30 deg Graticule */}
-              {[-150, -120, -90, -60, -30, 0, 30, 60, 90, 120, 150].map((lon) => {
-                const [x] = lonLatToSvg(lon, 0);
-                return (
-                  <line
-                    key={`lon-${lon}`}
-                    x1={x}
-                    y1={0}
-                    x2={x}
-                    y2={360}
-                    stroke="#D6E4F2"
-                    strokeWidth={(lon === 0 ? 1.2 : 0.7) * invZ}
-                  />
-                );
-              })}
-              {[-60, -30, 0, 30, 60].map((lat) => {
-                const [, y] = lonLatToSvg(0, lat);
-                return (
-                  <line
-                    key={`lat-${lat}`}
-                    x1={0}
-                    y1={y}
-                    x2={720}
-                    y2={y}
-                    stroke={lat === 0 ? "#93C5FD" : "#D6E4F2"}
-                    strokeDasharray={lat === 0 ? `${5 * invZ} ${4 * invZ}` : undefined}
-                    strokeWidth={(lat === 0 ? 1.2 : 0.7) * invZ}
-                  />
-                );
-              })}
-              {/* Fine 10 deg Graticule when zoomed >= 2.5x */}
-              {mapZoom >= 2.5 && (
-                <>
-                  {Array.from({ length: 35 }, (_, i) => -170 + i * 10)
-                    .filter((lon) => lon % 30 !== 0)
-                    .map((lon) => {
-                      const [x] = lonLatToSvg(lon, 0);
-                      return (
-                        <line
-                          key={`flon-${lon}`}
-                          x1={x}
-                          y1={0}
-                          x2={x}
-                          y2={360}
-                          stroke="#E2ECF7"
-                          strokeWidth={0.45 * invZ}
-                        />
-                      );
-                    })}
-                  {Array.from({ length: 17 }, (_, i) => -80 + i * 10)
-                    .filter((lat) => lat % 30 !== 0)
-                    .map((lat) => {
-                      const [, y] = lonLatToSvg(0, lat);
-                      return (
-                        <line
-                          key={`flat-${lat}`}
-                          x1={0}
-                          y1={y}
-                          x2={720}
-                          y2={y}
-                          stroke="#E2ECF7"
-                          strokeWidth={0.45 * invZ}
-                        />
-                      );
-                    })}
-                </>
-              )}
-              {/* Tropics +/-23.5 deg */}
-              {[-23.5, 23.5].map((lat) => {
-                const [, y] = lonLatToSvg(0, lat);
-                return (
-                  <line
-                    key={`tr-${lat}`}
-                    x1={0}
-                    y1={y}
-                    x2={720}
-                    y2={y}
-                    stroke="#FDE68A"
-                    strokeDasharray={`${3 * invZ} ${4 * invZ}`}
-                    strokeWidth={1.0 * invZ}
-                  />
-                );
-              })}
-
-              {/* Continent Polygons */}
-              {WORLD_CONTINENT_POLYGONS.map((poly, idx) => {
-                const pts = poly
-                  .map(([lon, lat]) => {
-                    const [px, py] = lonLatToSvg(lon, lat);
-                    return `${px},${py}`;
-                  })
-                  .join(" ");
-                return (
-                  <polygon
-                    key={idx}
-                    points={pts}
-                    fill="#DCE7D8"
-                    stroke="#9FB59B"
-                    strokeWidth={1.0 * invZ}
-                  />
-                );
-              })}
-
-              {/* Preset Pins (scaled smoothly with 1/zoom) */}
-              {SITE_PRESETS.map((p) => {
-                const [px, py] = lonLatToSvg(p.lon, p.lat);
-                const dxBase = p.id === "hcmc" || p.id === "bangkok" || p.id === "yangon" ? -34 : p.id === "kl" ? -28 : 5;
-                const dyBase = p.id === "kl" || p.id === "jakarta" ? 8 : p.id === "phnompenh" ? -4 : 3;
-                return (
-                  <g key={p.id} style={{ pointerEvents: "none" }}>
-                    <circle cx={px} cy={py} r={2.8 * invZ} fill="#1565A8" opacity={0.85} />
-                    <text
-                      x={px + dxBase * invZ}
-                      y={py + dyBase * invZ}
-                      fontSize={7.5 * invZ}
-                      fill="#1E3A5F"
-                      fontWeight={600}
-                    >
-                      {p.name}
-                    </text>
-                  </g>
-                );
-              })}
-
-              {/* Hover Cursor Guide */}
-              {hoverCoord && (() => {
-                const [hx, hy] = lonLatToSvg(hoverCoord[1], hoverCoord[0]);
-                return (
-                  <g style={{ pointerEvents: "none" }}>
-                    <line
-                      x1={hx}
-                      y1={0}
-                      x2={hx}
-                      y2={360}
-                      stroke="#1565A8"
-                      strokeOpacity={0.28}
-                      strokeWidth={1.0 * invZ}
-                      strokeDasharray={`${2 * invZ} ${3 * invZ}`}
-                    />
-                    <line
-                      x1={0}
-                      y1={hy}
-                      x2={720}
-                      y2={hy}
-                      stroke="#1565A8"
-                      strokeOpacity={0.28}
-                      strokeWidth={1.0 * invZ}
-                      strokeDasharray={`${2 * invZ} ${3 * invZ}`}
-                    />
-                  </g>
-                );
-              })()}
-
-              {/* Active Target Crosshair */}
-              <g style={{ pointerEvents: "none" }}>
-                <line
-                  x1={pinX}
-                  y1={0}
-                  x2={pinX}
-                  y2={360}
-                  stroke="#0D9468"
-                  strokeOpacity={0.35}
-                  strokeWidth={1.0 * invZ}
-                  strokeDasharray={`${3 * invZ} ${3 * invZ}`}
-                />
-                <line
-                  x1={0}
-                  y1={pinY}
-                  x2={720}
-                  y2={pinY}
-                  stroke="#0D9468"
-                  strokeOpacity={0.35}
-                  strokeWidth={1.0 * invZ}
-                  strokeDasharray={`${3 * invZ} ${3 * invZ}`}
-                />
-                <circle
-                  cx={pinX}
-                  cy={pinY}
-                  r={10 * invZ}
-                  fill="#0D9468"
-                  fillOpacity={0.18}
-                  stroke="#0D9468"
-                  strokeWidth={1.5 * invZ}
-                />
-                <circle cx={pinX} cy={pinY} r={4 * invZ} fill="#DC2626" stroke="#FFFFFF" strokeWidth={1.5 * invZ} />
-              </g>
-            </svg>
-          </div>
-        </div>
+        {/* Right 7 Cols: Standard Real Interactive World Map (Leaflet WGS-84) */}
+        <WorldSiteMap
+          lat={loc.lat}
+          lon={loc.lon}
+          presets={SITE_PRESETS}
+          onSelectLocation={(la, lo, tz) => updateLocation(la, lo, tz)}
+        />
       </div>
 
       {/* 5-Card Resource & Load KPI Strip */}

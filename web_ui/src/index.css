@@ -38,3 +38,12 @@
   stroke-dasharray: 5 5;
   animation: dashFlow 1.4s linear infinite;
 }
+
+.leaflet-container img {
+  max-width: none !important;
+}
+
+.leaflet-div-icon.mg-target-pin {
+  background: transparent;
+  border: none;
+}
